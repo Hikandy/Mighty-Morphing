@@ -21,6 +21,7 @@ https://morphe.software/add-source?github=Hikandy/Mighty-Morphing
 - <span style="color:#d85a45">**Log in with your own client ID:**</span> Lets Joey log in with another app's client ID, for when Joey's own login stops working. Normal option here is to sign in to RedReader once, then paste the App ID from Reddit's "you authorized an app" email into this patch's settings in expert mode.
 - <span style="color:#d85a45">**Media enhancements:**</span> Downloads with your own file names and folder, full screen media, an album viewer with thumbnails, grid and captions, and swiping albums closed. Works with Classic Joey. Includes Dismiss without tearing. Each can be turned off in Joey Settings - Morphe Settings.
 - <span style="color:#d85a45">**Modern UI:**</span> A cleaner layout for Joey, on by default. Choose from 12 new themes and Joey's originals, or make your own in the Theme Manager and share it as a file. Posts show as cards or a compact list, with adjustable post buttons, info line and image style. Also adds icon packs, fonts, editors for the text formatting and subreddit bars, and downloads, full screen media and an album viewer. Joey's own themes are off while it's on, and Classic Joey can be switched back on any time. Settings in Joey Settings - Morphe Settings.
+- <span style="color:#d85a45">**More link previews:**</span> Removes Joey's 4-link preview limit in posts and comments, with an option to pick a preset, custom cap, or Unlimited in Joey Settings - Morphe Settings.
 - <span style="color:#d85a45">**Open Reddit share links:**</span> Opens modern Reddit share links directly to the right post or comment in Joey instead of loading the web page. To open Reddit links from other apps, make sure all links are ticked in Android Settings -> Apps -> Joey -> Open by default.
 - <span style="color:#d85a45">**RedGifs with sound:**</span> RedGifs clips play with their sound, in HD when it's available.
 - <span style="color:#d85a45">**Search auto open keyboard:**</span> Opens the keyboard automatically for homepage search and comment search. The Enter and Search keys start the search.
@@ -41,7 +42,6 @@ https://morphe.software/add-source?github=Hikandy/Mighty-Morphing
 - **Post info line overflow menu:** Choose which post details stay on the line and which go in an overflow menu.
 - **Show and hide previews:** Live previews for the remaining Show/Hide options.
 - **Media card updates:** Updates to align with media viewer UI changes/Modern UI
-- **More link previews:** Show more than 4 link previews.
 - **Image host choice:** Upload images to a different host, for subreddits that block Reddit-hosted images.
 
 ## Credits

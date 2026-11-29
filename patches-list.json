@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "patches": [
     {
       "name": "Arctic Shift restore",
@@ -319,6 +319,32 @@
     {
       "name": "Modern UI",
       "description": "A cleaner layout for Joey, on by default. Choose from 12 new themes and Joey's originals, or make your own in the Theme Manager and share it as a file. Posts show as cards or a compact list, with adjustable post buttons, info line and image style. Also adds icon packs, fonts, editors for the text formatting and subreddit bars, and downloads, full screen media and an album viewer. Joey's own themes are off while it's on, and Classic Joey can be switched back on any time. Settings in Joey Settings - Morphe Settings.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "o.o.joey",
+          "name": "Joey",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF6A00",
+          "signatures": null,
+          "targets": [
+            {
+              "version": "2.1.6.5",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "More link previews",
+      "description": "Removes Joey's 4-link preview limit in posts and comments, with an option to pick a preset, custom cap, or Unlimited in Joey Settings - Morphe Settings.",
       "default": true,
       "category": null,
       "compatiblePackages": [
