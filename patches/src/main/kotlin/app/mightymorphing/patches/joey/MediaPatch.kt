@@ -93,12 +93,7 @@ internal val mediaHooksPatch = bytecodePatch {
             """,
         )
 
-        val save = Fingerprint(
-            definingClass = "Lo/o/joey/Activities/BaseActivity;",
-            name = "y1",
-            returnType = "V",
-            parameters = listOf("Ljava/lang/String;"),
-        ).method
+        val save = DownloadMediaFingerprint.method
         save.insertAt(
             0,
             """

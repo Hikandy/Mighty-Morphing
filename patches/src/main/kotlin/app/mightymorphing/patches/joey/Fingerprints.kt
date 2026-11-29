@@ -576,3 +576,10 @@ object MoreChildrenRequestFingerprint : Fingerprint(
     returnType = "Lnet/dean/jraw/http/m;",
     parameters = listOf("Lnet/dean/jraw/http/f;"),
 )
+
+object DownloadMediaFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/BaseActivity;",
+    name = "y1",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;"),
+)

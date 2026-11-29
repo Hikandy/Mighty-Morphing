@@ -1,6 +1,8 @@
 package app.mightymorphing.extension.joey;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -17,6 +19,7 @@ import android.graphics.drawable.Drawable;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Layout;
@@ -47,9 +50,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -103,7 +109,35 @@ public final class CommentMedia {
         }
     };
 
+    private static final long PENDING_GIF_TTL_NS = 60_000_000_000L;
+    private static final Pattern GIPHY_MEDIA_ID = Pattern.compile(
+            "/media/(?:v1\\.[^/]+/)?([A-Za-z0-9]+)(?:/|$)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern GIPHY_PAGE_ID = Pattern.compile(
+            "/(?:gifs|embed)/(?:[\\w-]+-)?([A-Za-z0-9]+)(?:/|\\?|#|$)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern GIPHY_SHORT_ID = Pattern.compile(
+            "i\\.giphy\\.com/(?:media/)?([A-Za-z0-9]+)\\.(?:gif|mp4|webp)", Pattern.CASE_INSENSITIVE);
+
+    private static final Map<String, String> PARSED_GIF_BY_HREF = lruMap(128);
+    private static final Map<String, String> TAPPED_GIF_BY_HREF = lruMap(32);
+    private static final Map<String, String> TAPPED_GIF_BY_ID = lruMap(32);
+    private static final Map<String, String> REWRITTEN_GIFS = lruMap(32);
+
+    private static volatile String sTappedGifUrl;
+    private static volatile String sTappedHref;
+    private static volatile String sTappedProvider;
+    private static volatile long sTappedAtNs;
+    private static volatile WeakReference<Activity> sTappedViewer;
+
     private CommentMedia() {
+    }
+
+    private static Map<String, String> lruMap(int maxEntries) {
+        return Collections.synchronizedMap(new LinkedHashMap<String, String>(maxEntries + 1, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                return size() > maxEntries;
+            }
+        });
     }
 
     private static final class Media {
@@ -114,6 +148,7 @@ public final class CommentMedia {
         boolean lookup;
         String thumb;
         String full;
+        String gifUrl;
         int w;
         int h;
     }
@@ -465,6 +500,7 @@ public final class CommentMedia {
         item.gif = ext.equals("gif");
         item.full = href;
         item.thumb = href;
+        if (item.gif) item.gifUrl = href;
         Matcher imgur = IMGUR.matcher(href);
         if (!item.gif && imgur.matches()) {
             // Imgur's medium (320px) thumbnail.
@@ -946,6 +982,9 @@ public final class CommentMedia {
         }
         ExternalPreview preview = ExternalPreview.immediate(href);
         if (preview == null || preview.images.isEmpty()) return null;
+        if (preview.animate && isDirectGif(preview.images.get(0))) {
+            PARSED_GIF_BY_HREF.put(href, preview.images.get(0));
+        }
         String kind = preview.play ? "p" : (preview.animate ? "g" : "i");
         String size = preview.play ? "320,180" : "0,0";
         return "<img src=\"" + attr(preview.images.get(0) + MARK + kind + "," + size + "," + Uri.encode(href)) + "\">";
@@ -953,6 +992,16 @@ public final class CommentMedia {
 
     private static String tag(Media item, String linkHref) {
         String href = item.emote ? "" : (linkHref != null && !linkHref.isEmpty() ? linkHref : item.full);
+        if (item.gif && !item.emote) {
+            String gifUrl = isDirectGif(item.gifUrl) ? item.gifUrl
+                    : (isDirectGif(item.thumb) ? item.thumb : null);
+            if (gifUrl != null) {
+                if (href != null && !href.isEmpty()) PARSED_GIF_BY_HREF.put(href, gifUrl);
+                if (item.full != null && !item.full.isEmpty() && !item.full.equals(href)) {
+                    PARSED_GIF_BY_HREF.put(item.full, gifUrl);
+                }
+            }
+        }
         String kind = item.lookup ? "r" : item.emote ? "e" : item.play ? "p" : (item.gif ? "g" : "i");
         String src = item.thumb + MARK + kind + "," + item.w + "," + item.h + "," + Uri.encode(href == null ? "" : href);
         return "<img src=\"" + attr(src) + "\">";
@@ -979,6 +1028,7 @@ public final class CommentMedia {
                         item.gif = true;
                         item.thumb = "https://media.giphy.com/media/" + parts[1] + "/200.gif";
                         item.full = "https://giphy.com/gifs/" + parts[1];
+                        item.gifUrl = "https://media.giphy.com/media/" + parts[1] + "/giphy.gif";
                         item.w = 0;
                         item.h = 200;
                         out.put(key, item);
@@ -1010,6 +1060,11 @@ public final class CommentMedia {
             if (video && original.isEmpty() && mp4.isEmpty()) continue;
             item.full = video ? (mp4.isEmpty() ? original : mp4) : item.gif ? clean(s.optString("mp4", original)) : original;
             if (!video && item.full.isEmpty()) item.full = original;
+            if (item.gif) {
+                String gifSource = s == null ? "" : clean(s.optString("gif", ""));
+                if (gifSource.isEmpty() && isDirectGif(original)) gifSource = original;
+                if (isDirectGif(gifSource)) item.gifUrl = gifSource;
+            }
             item.thumb = original;
 
             if (!item.gif && !item.emote) {
@@ -1030,7 +1085,10 @@ public final class CommentMedia {
             }
             if (key.startsWith("giphy|")) {
                 String[] parts = key.split("\\|");
-                if (parts.length >= 2) item.full = "https://giphy.com/gifs/" + parts[1];
+                if (parts.length >= 2) {
+                    item.full = "https://giphy.com/gifs/" + parts[1];
+                    item.gifUrl = "https://media.giphy.com/media/" + parts[1] + "/giphy.gif";
+                }
             }
             item.key = key;
             out.put(key, item);
@@ -1175,6 +1233,7 @@ public final class CommentMedia {
             MediaSpan pressed = pressedSpan;
             pressedSpan = null;
             if (action == MotionEvent.ACTION_UP && hit(view, text, event) == pressed) {
+                noteTap(pressed);
                 return new URLSpan(pressed.href);
             }
             return Boolean.TRUE;
@@ -1266,6 +1325,7 @@ public final class CommentMedia {
         private final boolean youtube;
         private String youtubeTitle;
         private List<Drawable> tiles;
+        private volatile String resolvedGifUrl;
 
         MediaSpan(TextView view, String url, String href, boolean gif, boolean playLink, boolean unresolved, int w, int h, int targetH, int maxW, int maxH, boolean framed) {
             this.view = new WeakReference<>(view);
@@ -1672,7 +1732,12 @@ public final class CommentMedia {
             TextView tv = view.get();
             long limit = tv == null ? 50L * 1024 * 1024 : MorpheSettings.mediaLimitBytes(tv.getContext());
             if (preview.images.size() == 1) {
-                loadUrl(preview.images.get(0), height, preview.animate, preview.play, limit);
+                String resolved = preview.images.get(0);
+                if (preview.animate && isDirectGif(resolved)) {
+                    resolvedGifUrl = resolved;
+                    if (href != null && !href.isEmpty()) PARSED_GIF_BY_HREF.put(href, resolved);
+                }
+                loadUrl(resolved, height, preview.animate, preview.play, limit);
                 return;
             }
             List<Drawable> loaded = new ArrayList<>();
@@ -1780,6 +1845,21 @@ public final class CommentMedia {
         private void attachPreview(Object decoded) {
             previewOnly = true;
             attach(decoded);
+        }
+
+        String gifDownloadUrl() {
+            if (isDirectGif(resolvedGifUrl)) return resolvedGifUrl;
+            String byHref = href == null ? null : PARSED_GIF_BY_HREF.get(href);
+            if (isDirectGif(byHref)) return byHref;
+            String byUrl = url == null ? null : PARSED_GIF_BY_HREF.get(url);
+            if (isDirectGif(byUrl)) return byUrl;
+            if (!gif) return null;
+            String giphyId = giphyIdOf(href);
+            if (giphyId == null) giphyId = giphyIdOf(url);
+            if (giphyId != null) return "https://media.giphy.com/media/" + giphyId + "/giphy.gif";
+            if (isDirectGif(url)) return url;
+            if (isDirectGif(href)) return href;
+            return null;
         }
 
         private void attach(Object decoded) {
@@ -2085,6 +2165,284 @@ public final class CommentMedia {
         while (bounds.outHeight / (opts.inSampleSize * 2) >= targetH * 4) opts.inSampleSize *= 2;
         Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
         return bitmap == null ? null : new BitmapDrawable(Resources.getSystem(), bitmap);
+    }
+
+    // endregion
+
+    // region download
+
+    private static void noteTap(MediaSpan pressed) {
+        if (pressed == null) {
+            clearPendingGif();
+            return;
+        }
+        String gifUrl = pressed.gifDownloadUrl();
+        if (!isDirectGif(gifUrl)) {
+            clearPendingGif();
+            return;
+        }
+        if (pressed.href != null && !pressed.href.isEmpty()) {
+            TAPPED_GIF_BY_HREF.put(pressed.href, gifUrl);
+            String cleanHref = clean(pressed.href);
+            if (!cleanHref.isEmpty()) TAPPED_GIF_BY_HREF.put(cleanHref, gifUrl);
+            String hrefKey = mediaIdKey(pressed.href);
+            if (hrefKey != null) TAPPED_GIF_BY_ID.put(hrefKey, gifUrl);
+        }
+        String gifKey = mediaIdKey(gifUrl);
+        if (gifKey != null) TAPPED_GIF_BY_ID.put(gifKey, gifUrl);
+        sTappedGifUrl = gifUrl;
+        sTappedHref = pressed.href;
+        sTappedProvider = providerOf(pressed.href, gifUrl);
+        sTappedAtNs = System.nanoTime();
+        sTappedViewer = null;
+        REWRITTEN_GIFS.put(gifUrl, suggestedNameOrEmpty(gifUrl));
+    }
+
+    /** Rewrites an MP4/page download URL to the original .gif when downloading a tapped comment GIF. */
+    public static String downloadUrl(Activity activity, String url) {
+        if (url == null || url.isEmpty()) return url;
+        try {
+            Context context = activity != null ? activity : ModernUi.getContext();
+            if (context != null && !MorpheSettings.downloadCommentGif(context)) return url;
+            if (activity != null && !isViewer(activity)) return url;
+            if (isDirectGif(url)) return url;
+
+            String mapped = TAPPED_GIF_BY_HREF.get(url);
+            if (mapped == null) mapped = TAPPED_GIF_BY_HREF.get(clean(url));
+            if (mapped == null) {
+                String idKey = mediaIdKey(url);
+                if (idKey != null) mapped = TAPPED_GIF_BY_ID.get(idKey);
+            }
+            if (isDirectGif(mapped)) {
+                REWRITTEN_GIFS.put(mapped, suggestedNameOrEmpty(mapped));
+                if (activity != null && sTappedGifUrl != null && sTappedGifUrl.equals(mapped)) {
+                    sTappedViewer = new WeakReference<>(activity);
+                }
+                safeLog("comment gif download -> " + hostOf(mapped));
+                return mapped;
+            }
+            if (activity != null && isViewer(activity) && matchesPendingViewer(activity, url)) {
+                String pendingGif = sTappedGifUrl;
+                if (isDirectGif(pendingGif)) {
+                    REWRITTEN_GIFS.put(pendingGif, suggestedNameOrEmpty(pendingGif));
+                    sTappedViewer = new WeakReference<>(activity);
+                    safeLog("comment gif viewer download -> " + hostOf(pendingGif));
+                    return pendingGif;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return url;
+    }
+
+    static boolean isCommentGif(String url) {
+        return url != null && (REWRITTEN_GIFS.containsKey(url) || url.equals(sTappedGifUrl));
+    }
+
+    static String suggestedFileName(String url) {
+        if (!isDirectGif(url)) return null;
+        String host = hostLower(url);
+        if (!host.equals("giphy.com") && !host.endsWith(".giphy.com")) return null;
+        String path = pathOf(url).toLowerCase(Locale.US);
+        if (!path.endsWith("/giphy.gif") && !path.endsWith("/200.gif")) return null;
+        String id = giphyIdOf(url);
+        return id == null || id.isEmpty() ? null : "giphy_" + id + ".gif";
+    }
+
+    private static String suggestedNameOrEmpty(String url) {
+        String name = suggestedFileName(url);
+        return name == null ? "" : name;
+    }
+
+    static void clearPendingGif() {
+        sTappedGifUrl = null;
+        sTappedHref = null;
+        sTappedProvider = null;
+        sTappedAtNs = 0L;
+        sTappedViewer = null;
+    }
+
+    private static boolean isDirectGif(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(Locale.US);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+        if (lower.contains("format=mp4") || lower.contains("format=webm")) return false;
+        int q = lower.indexOf('?');
+        int h = lower.indexOf('#');
+        int end = q < 0 ? (h < 0 ? lower.length() : h) : (h < 0 ? q : Math.min(q, h));
+        return lower.substring(0, end).endsWith(".gif");
+    }
+
+    private static boolean isViewer(Activity activity) {
+        if (activity == null) return false;
+        for (Class<?> type = activity.getClass(); type != null; type = type.getSuperclass()) {
+            String name = type.getName();
+            if (name.endsWith(".PhotoViewer") || name.endsWith(".VActivity")
+                    || name.equals("PhotoViewer") || name.equals("VActivity")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesPendingViewer(Activity activity, String url) {
+        String pendingGif = sTappedGifUrl;
+        if (!isDirectGif(pendingGif) || !looksLikeGifVideoTarget(url)) return false;
+        String urlProvider = providerOfUrl(url);
+        if (urlProvider.isEmpty()) return false;
+        String gifProvider = providerOfUrl(pendingGif);
+        if (!urlProvider.equals(sTappedProvider) && !urlProvider.equals(gifProvider)) return false;
+
+        Activity tracked = sTappedViewer == null ? null : sTappedViewer.get();
+        if (tracked != null) return tracked == activity;
+        if (intentContains(activity.getIntent(), sTappedHref, pendingGif)) return true;
+        return (System.nanoTime() - sTappedAtNs) < PENDING_GIF_TTL_NS;
+    }
+
+    private static boolean intentContains(Intent intent, String tappedHref, String tappedGif) {
+        if (intent == null) return false;
+        try {
+            if (matchesTarget(intent.getDataString(), tappedHref, tappedGif)) return true;
+            Bundle extras = intent.getExtras();
+            if (extras == null) return false;
+            for (String key : extras.keySet()) {
+                Object value = extras.get(key);
+                if (value != null && matchesTarget(String.valueOf(value), tappedHref, tappedGif)) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static boolean matchesTarget(String candidate, String tappedHref, String tappedGif) {
+        if (candidate == null || candidate.isEmpty()) return false;
+        if (tappedHref != null && !tappedHref.isEmpty()
+                && (candidate.equals(tappedHref) || candidate.contains(tappedHref))) {
+            return true;
+        }
+        return tappedGif != null && !tappedGif.isEmpty()
+                && (candidate.equals(tappedGif) || candidate.contains(tappedGif));
+    }
+
+    private static boolean looksLikeGifVideoTarget(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String host = hostLower(url);
+        if (host.equals("v.redd.it")) return false;
+        String lower = url.toLowerCase(Locale.US);
+        String path = pathOf(url).toLowerCase(Locale.US);
+        if (path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".png") || path.endsWith(".webp")) {
+            return false;
+        }
+        return path.endsWith(".mp4")
+                || path.endsWith(".gifv")
+                || path.endsWith(".webm")
+                || lower.contains("format=mp4")
+                || host.equals("giphy.com") || host.endsWith(".giphy.com")
+                || host.equals("tenor.com") || host.endsWith(".tenor.com");
+    }
+
+    private static String giphyIdOf(String url) {
+        if (url == null || url.isEmpty()) return null;
+        String host = hostLower(url);
+        if (!host.equals("giphy.com") && !host.endsWith(".giphy.com")) return null;
+        String path = pathOf(url);
+        Matcher media = GIPHY_MEDIA_ID.matcher(path);
+        if (media.find()) return media.group(1);
+        if (host.equals("i.giphy.com")) {
+            Matcher shortId = GIPHY_SHORT_ID.matcher(url);
+            if (shortId.find()) return shortId.group(1);
+        }
+        Matcher page = GIPHY_PAGE_ID.matcher(path);
+        if (page.find()) return page.group(1);
+        return null;
+    }
+
+    private static String mediaIdKey(String url) {
+        if (url == null || url.isEmpty()) return null;
+        String giphyId = giphyIdOf(url);
+        if (giphyId != null) return "giphy:" + giphyId.toLowerCase(Locale.US);
+        String host = hostLower(url);
+        String path = pathOf(url);
+        if (host.equals("i.redd.it") || host.equals("preview.redd.it")) {
+            String stem = pathStem(path);
+            if (!stem.isEmpty()) return "reddit:" + stem.toLowerCase(Locale.US);
+        } else if (host.equals("imgur.com") || host.endsWith(".imgur.com")) {
+            if (!path.contains("/a/") && !path.contains("/gallery/") && !path.contains("/upload")) {
+                String stem = pathStem(path);
+                if (stem.length() >= 5 && stem.length() <= 12) {
+                    return "imgur:" + stem.toLowerCase(Locale.US);
+                }
+            }
+        } else if (host.equals("tenor.com") || host.endsWith(".tenor.com")) {
+            if (path.startsWith("/view/")) {
+                String stem = pathStem(path);
+                if (!stem.isEmpty()) return "tenor:" + stem.toLowerCase(Locale.US);
+            }
+        }
+        return null;
+    }
+
+    private static String providerOf(String href, String gifUrl) {
+        String first = providerOfUrl(href);
+        return !first.isEmpty() ? first : providerOfUrl(gifUrl);
+    }
+
+    private static String providerOfUrl(String url) {
+        String host = hostLower(url);
+        if (host.isEmpty()) return "";
+        if (host.equals("giphy.com") || host.endsWith(".giphy.com")) return "giphy";
+        if (host.equals("tenor.com") || host.endsWith(".tenor.com")) return "tenor";
+        if (host.equals("imgur.com") || host.endsWith(".imgur.com")) return "imgur";
+        if (host.equals("redd.it") || host.endsWith(".redd.it")
+                || host.equals("reddit.com") || host.endsWith(".reddit.com")
+                || host.equals("redditmedia.com") || host.endsWith(".redditmedia.com")) {
+            return "reddit";
+        }
+        return host;
+    }
+
+    private static String hostLower(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            String host = new URL(url).getHost();
+            return host == null ? "" : host.toLowerCase(Locale.US);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String pathOf(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            String path = new URL(url).getPath();
+            return path == null ? "" : path;
+        } catch (Throwable ignored) {
+            int scheme = url.indexOf("://");
+            int start = scheme >= 0 ? url.indexOf('/', scheme + 3) : url.indexOf('/');
+            if (start < 0) return "";
+            int q = url.indexOf('?', start);
+            int h = url.indexOf('#', start);
+            int end = q < 0 ? (h < 0 ? url.length() : h) : (h < 0 ? q : Math.min(q, h));
+            return url.substring(start, end);
+        }
+    }
+
+    private static String pathStem(String path) {
+        if (path == null || path.isEmpty()) return "";
+        int end = path.length();
+        while (end > 0 && path.charAt(end - 1) == '/') end--;
+        if (end == 0) return "";
+        int slash = path.lastIndexOf('/', end - 1);
+        String leaf = path.substring(slash + 1, end);
+        int dot = leaf.lastIndexOf('.');
+        return dot > 0 ? leaf.substring(0, dot) : leaf;
+    }
+
+    private static void safeLog(String message) {
+        try {
+            Log.i(TAG, message);
+        } catch (Throwable ignored) {
+        }
     }
 
     // endregion
