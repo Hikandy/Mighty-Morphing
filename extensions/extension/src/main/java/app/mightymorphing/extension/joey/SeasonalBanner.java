@@ -32,7 +32,6 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Bundled sidebar header pictures. Joey's saved drawer file is left alone and
@@ -147,7 +146,7 @@ public final class SeasonalBanner {
     }
 
     /** Copies and decodes off the main thread, so the first showing of a banner does not stutter. */
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO = CommentMedia.idlePool(1);
 
     /** Runs after the header row binds. Does nothing unless this patch is installed. */
     public static void apply(Object holder) {
