@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "patches": [
     {
       "name": "Arctic Shift restore",
@@ -30,7 +30,7 @@
     },
     {
       "name": "Auto load sidebar",
-      "description": "Loads the subreddit sidebar automatically as soon as you visit a subreddit instead of waiting until the right drawer is opened.",
+      "description": "Loads the subreddit sidebar automatically with a 350 ms settle debounce for ViewPager swipes and an account-scoped in-memory cache so revisiting recent tabs does not re-fetch sidebar info.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -82,7 +82,7 @@
     },
     {
       "name": "Battery efficiency",
-      "description": "Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics and DataTransport wakeups, per-request analytics regex matching, Play Billing reconnects, PiracyChecker, and the defunct Gfycat SDK.",
+      "description": "Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics, DataTransport, and Remote Config listeners/fetches, per-request analytics regex matching, Play Billing reconnects, PiracyChecker, and the defunct Gfycat SDK.",
       "default": true,
       "category": null,
       "compatiblePackages": [
