@@ -1,15 +1,20 @@
 package app.mightymorphing.patches.joey
 
 import app.mightymorphing.patches.shared.Constants.JOEY
+import app.mightymorphing.patches.shared.indexOfReference
 import app.mightymorphing.patches.shared.returnBoolean
 import app.mightymorphing.patches.shared.returnVoid
 import app.mightymorphing.patches.shared.writeBody
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
+import com.android.tools.smali.dexlib2.Opcode
 
 @Suppress("unused")
 val batteryEfficiencyPatch = bytecodePatch(
     name = "Battery efficiency",
-    description = "Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics and DataTransport wakeups, per-request analytics regex matching, Play Billing reconnects, PiracyChecker, and the defunct Gfycat SDK.",
+    description = "Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics, DataTransport, and Remote Config listeners/fetches, per-request analytics regex matching, Play Billing reconnects, PiracyChecker, and the defunct Gfycat SDK.",
 ) {
     compatibleWith(JOEY)
 
@@ -54,5 +59,19 @@ val batteryEfficiencyPatch = bytecodePatch(
         returnVoid(BillingConnectFingerprint.method)
         returnVoid(BillingResumeFingerprint.method)
         returnVoid(GfycatInitFingerprint.method)
+
+        // Keep bundled Remote Config defaults; stop the realtime config stream and background fetches.
+        RemoteConfigInitFingerprint.method.apply {
+            val listenerCallIndex = indexOfReference(
+                "Lcom/google/firebase/remoteconfig/FirebaseRemoteConfig;->g(",
+            )
+            if (listenerCallIndex + 1 < instructions.size &&
+                instructions[listenerCallIndex + 1].opcode == Opcode.MOVE_RESULT_OBJECT
+            ) {
+                throw PatchException("${definingClass}->$name has unexpected move-result after g()")
+            }
+            replaceInstruction(listenerCallIndex, "nop")
+        }
+        returnVoid(RemoteConfigFetchFingerprint.method)
     }
 }

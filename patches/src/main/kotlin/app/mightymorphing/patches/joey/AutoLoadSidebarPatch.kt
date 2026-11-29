@@ -11,8 +11,11 @@ import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val SIDEBAR_PRELOAD = "Lapp/mightymorphing/extension/joey/SidebarPreload;"
+private const val ACCOUNT_MGR = "Le9/c;"
 
 private fun MutableMethod.bypassDrawerOpenCheck() {
     val callIndex = indexOfReference("Lja/l;->c0()Z")
@@ -31,7 +34,7 @@ private fun MutableMethod.bypassDrawerOpenCheck() {
 @Suppress("unused")
 val autoLoadSidebarPatch = bytecodePatch(
     name = "Auto load sidebar",
-    description = "Loads the subreddit sidebar automatically as soon as you visit a subreddit instead of waiting until the right drawer is opened.",
+    description = "Loads the subreddit sidebar automatically with a 350 ms settle debounce for ViewPager swipes and an account-scoped in-memory cache so revisiting recent tabs does not re-fetch sidebar info.",
 ) {
     compatibleWith(JOEY)
 
@@ -55,6 +58,19 @@ val autoLoadSidebarPatch = bytecodePatch(
             """
             iget-object v0, p0, Lja/e;->r:Landroid/view/ViewGroup;
             if-eqz v0, :ret
+            invoke-virtual {p0}, Landroidx/fragment/app/b;->N()Z
+            move-result v1
+            if-eqz v1, :immediate_load
+            invoke-virtual {p0}, Lja/l;->c0()Z
+            move-result v1
+            if-nez v1, :immediate_load
+            invoke-static {v0, p0, p1}, $SIDEBAR_PRELOAD->deferIfNeeded(Landroid/view/ViewGroup;Ljava/lang/Object;Ljava/lang/String;)Z
+            move-result v1
+            if-eqz v1, :immediate_load
+            return-void
+
+            :immediate_load
+            invoke-static {v0}, $SIDEBAR_PRELOAD->cancelPending(Landroid/view/ViewGroup;)V
             const/4 v1, 0x0
             invoke-virtual {v0, v1}, Landroid/view/View;->setVisibility(I)V
             invoke-virtual {p0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
@@ -130,6 +146,7 @@ val autoLoadSidebarPatch = bytecodePatch(
             4,
             """
             iget-object v0, p0, Lja/e;->r:Landroid/view/ViewGroup;
+            invoke-static {v0, p0}, $SIDEBAR_PRELOAD->cancelPendingFor(Landroid/view/ViewGroup;Ljava/lang/Object;)V
             iget-object v1, p0, Lja/e;->q:Lqd/m;
             const/4 v2, 0x0
             if-eqz v1, :no_q
@@ -157,6 +174,88 @@ val autoLoadSidebarPatch = bytecodePatch(
             iput-object v0, p0, Lqd/h;->e:Lqd/h${'$'}s;
             """,
         )
+
+        SubInfoGuyInitFingerprint.method.apply {
+            val asyncTaskStart = instructions.indexOfFirst { ins ->
+                ins.opcode == Opcode.NEW_INSTANCE &&
+                    (ins as? ReferenceInstruction)?.reference?.toString() == "Lqd/h${'$'}s;"
+            }
+            if (asyncTaskStart < 0) {
+                throw PatchException("${definingClass}->$name has no new-instance Lqd/h\$s;")
+            }
+            insertAt(
+                asyncTaskStart,
+                """
+                invoke-static {}, $ACCOUNT_MGR->q()$ACCOUNT_MGR
+                move-result-object v0
+                if-eqz v0, :anon_cache_get
+                invoke-virtual {v0}, $ACCOUNT_MGR->o()Ljava/lang/String;
+                move-result-object v0
+                goto :do_cache_get
+                :anon_cache_get
+                const-string v0, ""
+                :do_cache_get
+                invoke-static {v0, p2}, $SIDEBAR_PRELOAD->getCached(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;
+                move-result-object v0
+                if-eqz v0, :cache_miss
+                check-cast v0, Lnet/dean/jraw/models/Subreddit;
+                iput-object v0, p0, Lqd/h;->d:Lnet/dean/jraw/models/Subreddit;
+                iget-object v0, p0, Lqd/h;->b:Landroid/widget/FrameLayout;
+                if-eqz v0, :no_loading_frame
+                invoke-virtual {v0}, Landroid/view/ViewGroup;->removeAllViews()V
+                const/16 v2, 0x8
+                invoke-virtual {v0, v2}, Landroid/view/View;->setVisibility(I)V
+                :no_loading_frame
+                iget-object v0, p0, Lqd/h;->c:Landroid/view/View;
+                if-eqz v0, :no_content_view
+                const/4 v2, 0x0
+                invoke-virtual {v0, v2}, Landroid/view/View;->setVisibility(I)V
+                :no_content_view
+                invoke-static {}, Lec/e;->q()Lec/e;
+                move-result-object v0
+                invoke-virtual {v0, p0}, Lec/e;->c(Lec/e${'$'}c;)V
+                invoke-static {p0}, Lqd/h;->c(Lqd/h;)V
+                return-void
+                :cache_miss
+                """,
+            )
+        }
+
+        SubInfoGuyFetchFingerprint.method.apply {
+            val subNameIns = instructions[indexOfReference("Lqd/h;->g:Ljava/lang/String;")]
+            val storeIdx = indexOfReference("Lqd/h;->d:Lnet/dean/jraw/models/Subreddit;")
+            val storeIns = instructions[storeIdx]
+            val subNameReg = (subNameIns as? TwoRegisterInstruction)?.registerA
+                ?: throw PatchException("${definingClass}->$name unexpected sub name reg")
+            val modelReg = (storeIns as? TwoRegisterInstruction)?.registerA
+                ?: throw PatchException("${definingClass}->$name unexpected model reg")
+            val scratchReg = (storeIns as? TwoRegisterInstruction)?.registerB
+                ?: throw PatchException("${definingClass}->$name unexpected scratch reg")
+            if (subNameReg > 15 || modelReg > 15 || scratchReg > 15 ||
+                scratchReg == subNameReg || scratchReg == modelReg
+            ) {
+                throw PatchException(
+                    "${definingClass}->$name unsafe regs v$scratchReg/v$subNameReg/v$modelReg",
+                )
+            }
+            insertAt(
+                storeIdx + 1,
+                """
+                if-eqz v$modelReg, :skip_cache_put
+                invoke-static {}, $ACCOUNT_MGR->q()$ACCOUNT_MGR
+                move-result-object v$scratchReg
+                if-eqz v$scratchReg, :anon_cache_put
+                invoke-virtual {v$scratchReg}, $ACCOUNT_MGR->o()Ljava/lang/String;
+                move-result-object v$scratchReg
+                goto :do_cache_put
+                :anon_cache_put
+                const-string v$scratchReg, ""
+                :do_cache_put
+                invoke-static {v$scratchReg, v$subNameReg, v$modelReg}, $SIDEBAR_PRELOAD->putCached(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V
+                :skip_cache_put
+                """,
+            )
+        }
 
         writeBody(
             SubredditNsfwAcceptFingerprint.method,
