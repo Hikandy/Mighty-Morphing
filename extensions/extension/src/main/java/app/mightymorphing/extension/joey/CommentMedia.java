@@ -50,6 +50,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -59,7 +60,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -97,7 +100,15 @@ public final class CommentMedia {
             return value.getByteCount();
         }
     };
-    private static final ExecutorService LOADER = Executors.newFixedThreadPool(3);
+    private static final ExecutorService LOADER = idlePool(3);
+
+    /** Core threads exit after 30s of inactivity so idle pools retain no live workers. */
+    static ExecutorService idlePool(int threads) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                threads, threads, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
     private static final Map<String, String> YOUTUBE_TITLES = new ConcurrentHashMap<>();
     private static final Pattern YOUTUBE_ID = Pattern.compile(
             "(?:youtube\\.com/(?:watch\\?v=|embed/|shorts/)|youtu\\.be/)([A-Za-z0-9_-]{11})");
@@ -1341,6 +1352,11 @@ public final class CommentMedia {
         private String youtubeTitle;
         private List<Drawable> tiles;
         private volatile String resolvedGifUrl;
+        private boolean pausedOffscreen;
+        private final Rect visibleRect = new Rect();
+        private final RectF scratchRect = new RectF();
+        private final android.graphics.Path scratchPath = new android.graphics.Path();
+        private final float[] youtubeRadii = new float[8];
 
         MediaSpan(TextView view, String url, String href, boolean gif, boolean playLink, boolean unresolved, int w, int h, int targetH, int maxW, int maxH, boolean framed) {
             this.view = new WeakReference<>(view);
@@ -1495,9 +1511,14 @@ public final class CommentMedia {
             if (drawable == null) {
                 if (width <= 0 || height <= 0) return;
                 float r = framed ? 6 * Resources.getSystem().getDisplayMetrics().density : height / 4f;
-                canvas.drawRoundRect(new RectF(x, dy, x + width, dy + height), r, r, placeholder);
+                scratchRect.set(x, dy, x + width, dy + height);
+                canvas.drawRoundRect(scratchRect, r, r, placeholder);
                 drawGrip(canvas, x, dy);
                 return;
+            }
+            if (pausedOffscreen && !previewOnly && drawable instanceof Animatable) {
+                pausedOffscreen = false;
+                ((Animatable) drawable).start();
             }
             if (tiles != null && tiles.size() > 1) {
                 int row = dy;
@@ -1518,12 +1539,13 @@ public final class CommentMedia {
                 drawYoutubeChrome(canvas, x, dy);
                 float density = Resources.getSystem().getDisplayMetrics().density;
                 float r = 6f * density;
-                android.graphics.Path clipPath = new android.graphics.Path();
-                clipPath.addRoundRect(new android.graphics.RectF(x, dy, x + width, dy + drawH),
-                        new float[]{r, r, r, r, 0, 0, 0, 0},
-                        android.graphics.Path.Direction.CW);
+                scratchRect.set(x, dy, x + width, dy + drawH);
+                Arrays.fill(youtubeRadii, 0, 4, r);
+                Arrays.fill(youtubeRadii, 4, 8, 0f);
+                scratchPath.rewind();
+                scratchPath.addRoundRect(scratchRect, youtubeRadii, android.graphics.Path.Direction.CW);
                 canvas.save();
-                canvas.clipPath(clipPath);
+                canvas.clipPath(scratchPath);
                 canvas.translate(x, dy);
                 drawable.setBounds(0, 0, width, drawH);
                 drawable.draw(canvas);
@@ -1889,11 +1911,16 @@ public final class CommentMedia {
             applySavedScale();
             if (fixedHeight) height = oldH;
             drawH = Math.max(1, height - captionHeight());
+            pausedOffscreen = false;
             drawable = d;
             d.setCallback(this);
             if (gif && !MorpheSettings.autoplay(tv.getContext())) previewOnly = true;
             if (d instanceof Animatable && !previewOnly) {
-                ((Animatable) d).start();
+                if (tv.isAttachedToWindow() && tv.getWindowVisibility() == View.VISIBLE && tv.isShown()) {
+                    ((Animatable) d).start();
+                } else {
+                    pausedOffscreen = true;
+                }
             }
 
             CharSequence current = tv.getText();
@@ -1921,6 +1948,14 @@ public final class CommentMedia {
             if (tv == null || !shown(tv)) {
                 if (who instanceof Animatable) ((Animatable) who).stop();
                 who.setCallback(null);
+                return;
+            }
+            if (!tv.isAttachedToWindow() || tv.getWindowVisibility() != View.VISIBLE
+                    || !tv.isShown() || !tv.getGlobalVisibleRect(visibleRect)) {
+                if (who instanceof Animatable) {
+                    ((Animatable) who).stop();
+                    pausedOffscreen = true;
+                }
                 return;
             }
             tv.invalidate();

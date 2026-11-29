@@ -674,3 +674,157 @@ object RichEditorInitFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf(),
 )
+
+object AppLovinInitFingerprint : Fingerprint(
+    definingClass = "Lcom/applovin/sdk/AppLovinInitProvider;",
+    name = "onCreate",
+    returnType = "Z",
+    parameters = emptyList(),
+)
+
+object FacebookAdsInitFingerprint : Fingerprint(
+    definingClass = "Lcom/facebook/ads/AudienceNetworkContentProvider;",
+    name = "onCreate",
+    returnType = "Z",
+    parameters = emptyList(),
+)
+
+object MobileAdsInitProviderFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/gms/ads/MobileAdsInitProvider;",
+    name = "attachInfo",
+    returnType = "V",
+    parameters = listOf("Landroid/content/Context;", "Landroid/content/pm/ProviderInfo;"),
+)
+
+object MobileAdsAppInitFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/MyApplication;",
+    name = "t",
+    returnType = "V",
+    parameters = emptyList(),
+    custom = { method, _ ->
+        method.implementation?.instructions?.any { instruction ->
+            instruction is com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction &&
+                instruction.reference.toString().contains("MobileAds;->initialize")
+        } == true
+    },
+)
+
+object GfycatInitFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/MyApplication;",
+    name = "y",
+    returnType = "V",
+    parameters = emptyList(),
+    strings = listOf("gfyCatCache"),
+)
+
+object FirebaseAnalyticsInitFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/MyApplication;",
+    name = "z",
+    returnType = "V",
+    parameters = emptyList(),
+    custom = { method, _ ->
+        method.implementation?.instructions?.any { instruction ->
+            instruction is com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction &&
+                instruction.reference.toString().contains("FirebaseAnalytics;->getInstance")
+        } == true
+    },
+)
+
+object AnalyticsPrefFingerprint : Fingerprint(
+    definingClass = "Lmb/n;",
+    name = "D",
+    returnType = "Z",
+    parameters = emptyList(),
+    strings = listOf("IS_FIREBASE_ANALYTICS_ENABLED"),
+)
+
+object AnalyticsEventFingerprint : Fingerprint(
+    definingClass = "Lzd/b;",
+    name = "e",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;", "Landroid/os/Bundle;"),
+)
+
+object AnalyticsApiMatchFingerprint : Fingerprint(
+    definingClass = "Lzd/b;",
+    name = "g",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;"),
+)
+
+object AnalyticsDailyReportFingerprint : Fingerprint(
+    definingClass = "Lzd/b;",
+    name = "h",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object FirebaseLogEventFingerprint : Fingerprint(
+    definingClass = "Lcom/google/firebase/analytics/FirebaseAnalytics;",
+    name = "a",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;", "Landroid/os/Bundle;"),
+)
+
+object FirebaseScreenTrackFingerprint : Fingerprint(
+    definingClass = "Lcom/google/firebase/analytics/FirebaseAnalytics;",
+    name = "setCurrentScreen",
+    returnType = "V",
+    parameters = listOf("Landroid/app/Activity;", "Ljava/lang/String;", "Ljava/lang/String;"),
+)
+
+object AppMeasurementReceiverFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/gms/measurement/AppMeasurementReceiver;",
+    name = "onReceive",
+    returnType = "V",
+    parameters = listOf("Landroid/content/Context;", "Landroid/content/Intent;"),
+)
+
+object AppMeasurementJobFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/gms/measurement/AppMeasurementJobService;",
+    name = "onStartJob",
+    returnType = "Z",
+    parameters = listOf("Landroid/app/job/JobParameters;"),
+)
+
+object AppMeasurementServiceFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/gms/measurement/AppMeasurementService;",
+    name = "onStartCommand",
+    returnType = "I",
+    parameters = listOf("Landroid/content/Intent;", "I", "I"),
+)
+
+object DataTransportJobFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/datatransport/runtime/scheduling/jobscheduling/JobInfoSchedulerService;",
+    name = "onStartJob",
+    returnType = "Z",
+    parameters = listOf("Landroid/app/job/JobParameters;"),
+)
+
+object DataTransportAlarmFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/datatransport/runtime/scheduling/jobscheduling/AlarmManagerSchedulerBroadcastReceiver;",
+    name = "onReceive",
+    returnType = "V",
+    parameters = listOf("Landroid/content/Context;", "Landroid/content/Intent;"),
+)
+
+object PiracyCheckFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Initializers/ProcessLifeCyleListener;",
+    name = "o",
+    returnType = "V",
+    parameters = listOf("Landroid/content/Context;"),
+)
+
+object BillingConnectFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Billing/BillingDataSource;",
+    name = "t0",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/Runnable;"),
+)
+
+object BillingResumeFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Billing/BillingDataSource;",
+    name = "resume",
+    returnType = "V",
+    parameters = emptyList(),
+)
