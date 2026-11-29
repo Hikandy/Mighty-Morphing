@@ -593,3 +593,17 @@ object LinkPreviewPickFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("Lorg/jsoup/nodes/f;", "Lig/d;"),
 )
+
+object ReplyCreateFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/ReplyActivity;",
+    name = "onCreate",
+    returnType = "V",
+    parameters = listOf("Landroid/os/Bundle;"),
+)
+
+object RichEditorInitFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/EditorActivity\$l\$a;",
+    name = "run",
+    returnType = "V",
+    parameters = listOf(),
+)
