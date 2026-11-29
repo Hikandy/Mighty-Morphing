@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "patches": [
     {
       "name": "Arctic Shift restore",
@@ -397,6 +397,32 @@
     {
       "name": "RedGifs with sound",
       "description": "RedGifs clips play with their sound, in HD when it's available.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "o.o.joey",
+          "name": "Joey",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF6A00",
+          "signatures": null,
+          "targets": [
+            {
+              "version": "2.1.6.5",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "Reply auto open keyboard",
+      "description": "Opens the keyboard automatically when replying to a comment or post, or editing a comment.",
       "default": true,
       "category": null,
       "compatiblePackages": [
