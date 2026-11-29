@@ -650,3 +650,13 @@ object DownloadMediaFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("Ljava/lang/String;"),
 )
+
+/**
+ * HtmlDispaly.s: picks links in a comment or post for Joey's link preview cards.
+ */
+object LinkPreviewPickFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/CustomViews/HtmlDispaly;",
+    name = "s",
+    returnType = "V",
+    parameters = listOf("Lorg/jsoup/nodes/f;", "Lig/d;"),
+)

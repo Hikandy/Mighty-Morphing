@@ -27,17 +27,6 @@ private object PostBodyFingerprint : Fingerprint(
     parameters = listOf(),
 )
 
-/**
- * HtmlDispaly.s: picks up to four links in a comment or post for Joey's link preview cards.
- * The restore button is a link too, so without this it got a card that could never load.
- */
-private object LinkPreviewPickFingerprint : Fingerprint(
-    definingClass = "Lo/o/joey/CustomViews/HtmlDispaly;",
-    name = "s",
-    returnType = "V",
-    parameters = listOf("Lorg/jsoup/nodes/f;", "Lig/d;"),
-)
-
 @Suppress("unused")
 val undeletePatch = bytecodePatch(
     name = "Arctic Shift restore",

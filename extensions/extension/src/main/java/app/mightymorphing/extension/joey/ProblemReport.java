@@ -163,6 +163,7 @@ public final class ProblemReport {
         if (MorpheSettings.modernUiControls()) patches.add("Modern UI");
         if (MorpheSettings.mediaEnhancementControls()) patches.add("Media and tweaks");
         if (MorpheSettings.pictureControls()) patches.add("Inline comment media");
+        if (MorpheSettings.linkPreviewControls()) patches.add("More link previews");
         if (MorpheSettings.backupControls()) patches.add("Backup and restore");
         if (MorpheSettings.showHideControls()) patches.add("Show/Hide");
         if (MorpheSettings.undeleteControls()) patches.add("Arctic Shift restore");
