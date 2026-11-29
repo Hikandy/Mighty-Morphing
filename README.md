@@ -10,6 +10,7 @@ https://morphe.software/add-source?github=Hikandy/Mighty-Morphing
 
 <!-- PATCHES_START EXPANDED -->
 - <span style="color:#d85a45">**Arctic Shift restore:**</span> Removed and deleted comments, and removed posts on the comments screen, get an Arctic Shift Restore button that brings back the archived text. Nothing is fetched until you tap it. Works with Modern UI or Classic. Turn it on in Joey Settings - Morphe Settings. Initial release, please report any issues or suggestions for improvements.
+- <span style="color:#d85a45">**Auto load sidebar:**</span> Loads the subreddit sidebar automatically as soon as you visit a subreddit instead of waiting until the right drawer is opened.
 - <span style="color:#d85a45">**Backup and restore:**</span> Save Joey and Morphe settings to a file and restore them later, including splash, theme, fonts, comments, and show and hide. Log in to the same Reddit account before restoring subscriptions. Access via Joey Settings - Morphe Settings.
 - <span style="color:#d85a45">**Battery efficiency:**</span> Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics and DataTransport wakeups, per-request analytics regex matching, Play Billing reconnects, PiracyChecker, and the defunct Gfycat SDK.
 - <span style="color:#d85a45">**Disable tooltips:**</span> Turns off the first-run tips Joey shows.
