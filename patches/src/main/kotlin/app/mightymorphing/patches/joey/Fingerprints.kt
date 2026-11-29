@@ -761,3 +761,108 @@ object BillingResumeFingerprint : Fingerprint(
     returnType = "V",
     parameters = emptyList(),
 )
+
+object BaseSubWithSideBarVisibleFingerprint : Fingerprint(
+    definingClass = "Lja/e;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object BaseSubWithSideBarLoadFingerprint : Fingerprint(
+    definingClass = "Lja/e;",
+    name = "i0",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;"),
+)
+
+object BaseSubWithSideBarDestroyViewFingerprint : Fingerprint(
+    definingClass = "Lja/e;",
+    name = "onDestroyView",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object SubInfoGuyCleanupFingerprint : Fingerprint(
+    definingClass = "Lqd/h;",
+    name = "m",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object SubredditVisibleFingerprint : Fingerprint(
+    definingClass = "Lja/g0;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object SubredditRandomResolvedFingerprint : Fingerprint(
+    definingClass = "Lja/g0;",
+    name = "onEvent",
+    returnType = "V",
+    parameters = listOf("Lea/b1;"),
+)
+
+object SubredditNsfwAcceptFingerprint : Fingerprint(
+    definingClass = "Lja/g0\$i;",
+    name = "run",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object SubredditNsfwDeclineFingerprint : Fingerprint(
+    definingClass = "Lja/g0\$j;",
+    name = "run",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object OcVisibleFingerprint : Fingerprint(
+    definingClass = "Lja/u;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object IndiaVisibleFingerprint : Fingerprint(
+    definingClass = "Lad/g;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object LifeProTipsVisibleFingerprint : Fingerprint(
+    definingClass = "Lbd/g;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object AskScienceVisibleFingerprint : Fingerprint(
+    definingClass = "Lmc/g;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object ScienceVisibleFingerprint : Fingerprint(
+    definingClass = "Lpd/g;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object DiyVisibleFingerprint : Fingerprint(
+    definingClass = "Lvc/f;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object IamaVisibleFingerprint : Fingerprint(
+    definingClass = "Lzc/a;",
+    name = "T",
+    returnType = "V",
+    parameters = emptyList(),
+)
