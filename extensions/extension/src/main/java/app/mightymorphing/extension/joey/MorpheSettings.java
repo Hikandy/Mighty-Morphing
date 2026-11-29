@@ -36,6 +36,7 @@ public final class MorpheSettings {
     private static final String KEY_DOWNLOAD_GIF = "comment_download_gif";
     private static final String KEY_YOUTUBE_INLINE = "comment_youtube_inline";
     private static final String KEY_LIMIT = "comment_media_limit_mb";
+    private static final String KEY_LINK_PREVIEW_LIMIT = "link_preview_limit";
     private static final String KEY_TOOLTIPS = "tooltips_disabled";
     private static final String KEY_UNDELETE = "undelete_arctic_shift";
     private static final int ACCENT = 0xFFF0A202;
@@ -50,6 +51,7 @@ public final class MorpheSettings {
     private static boolean modernUiControls;
     private static boolean undeleteControls;
     private static boolean mediaEnhancementControls;
+    private static boolean linkPreviewControls;
 
     private MorpheSettings() {
     }
@@ -114,6 +116,14 @@ public final class MorpheSettings {
         return modernUiControls;
     }
 
+    public static void enableLinkPreviews() {
+        linkPreviewControls = true;
+    }
+
+    public static boolean linkPreviewControls() {
+        return linkPreviewControls;
+    }
+
     public static void attach(Activity activity) {
         if (modernUiControls && ModernUi.isModernUiEnabled(activity)) {
             try {
@@ -135,7 +145,8 @@ public final class MorpheSettings {
             }
         }
 
-        if (!mediaControls && !backupControls && !showHideControls && !modernUiControls && !undeleteControls) return;
+        if (!mediaControls && !backupControls && !showHideControls && !modernUiControls
+                && !undeleteControls && !linkPreviewControls) return;
         try {
             int id = activity.getResources().getIdentifier(
                     "setting_item_comments_clickable", "id", activity.getPackageName());
@@ -267,6 +278,27 @@ public final class MorpheSettings {
         return "Custom, " + mb + " MB";
     }
 
+    /** Link preview count, or -1 for unlimited. Default is Unlimited (-1). */
+    public static int linkPreviewLimitSetting(Context context) {
+        return prefs(context).getInt(KEY_LINK_PREVIEW_LIMIT, -1);
+    }
+
+    /** Runtime cap used by HtmlDispaly.s for Joey's link preview cards. */
+    public static int linkPreviewLimit() {
+        Context app = ProblemReport.app();
+        if (app == null) app = ModernUi.getContext();
+        int limit = app == null ? -1 : linkPreviewLimitSetting(app);
+        return limit <= 0 ? Integer.MAX_VALUE : limit;
+    }
+
+    static String linkPreviewLimitLabel(int limit) {
+        if (limit <= 0) return "Unlimited";
+        for (int preset : new int[]{4, 8, 12, 20}) {
+            if (preset == limit) return String.valueOf(limit);
+        }
+        return "Custom, " + limit;
+    }
+
     public static boolean tooltipsDisabled(Context context) {
         return prefs(context).getBoolean(KEY_TOOLTIPS, false);
     }
@@ -311,6 +343,10 @@ public final class MorpheSettings {
 
     static void saveLimit(Context context, int megabytes) {
         prefs(context).edit().putInt(KEY_LIMIT, megabytes).commit();
+    }
+
+    static void saveLinkPreviewLimit(Context context, int limit) {
+        prefs(context).edit().putInt(KEY_LINK_PREVIEW_LIMIT, limit).commit();
     }
 
     public static void saveTooltipsDisabled(Context context, boolean disabled) {

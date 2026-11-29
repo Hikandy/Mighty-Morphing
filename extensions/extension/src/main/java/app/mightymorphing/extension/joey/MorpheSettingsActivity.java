@@ -121,6 +121,15 @@ public final class MorpheSettingsActivity extends Activity {
             applyCommentRows(activity);
             column.addView(sheet);
         }
+        if (MorpheSettings.linkPreviewControls()) {
+            LinearLayout links = new LinearLayout(activity);
+            links.setOrientation(LinearLayout.VERTICAL);
+            applyCardContainer(links, activity, density);
+            links.setLayoutParams(cardLayoutParams(activity, density));
+            links.addView(sectionTitle(activity, "Link previews"));
+            links.addView(linkPreviewLimitRow(activity));
+            column.addView(links);
+        }
         if (MorpheSettings.undeleteControls()) {
             LinearLayout removed = new LinearLayout(activity);
             removed.setOrientation(LinearLayout.VERTICAL);
@@ -509,6 +518,71 @@ public final class MorpheSettingsActivity extends Activity {
                 MorpheSettings.saveLimit(activity, mb);
                 value.setText(MorpheSettings.limitLabel(mb));
             } catch (NumberFormatException ignored) {
+            }
+            if (shown[0] != null) shown[0].dismiss();
+        });
+        shown[0] = MorpheDialog.show(activity, page);
+    }
+
+    private View linkPreviewLimitRow(Activity activity) {
+        return choiceRow(activity, "Maximum link previews",
+                "Maximum preview cards per post or comment",
+                MorpheSettings.linkPreviewLimitLabel(MorpheSettings.linkPreviewLimitSetting(activity)),
+                value -> pickLinkPreviewLimit(activity, value));
+    }
+
+    private void pickLinkPreviewLimit(Activity activity, TextView value) {
+        String[] labels = {"4 (Joey default)", "8", "12", "20", "Unlimited", "Custom"};
+        int[] values = {4, 8, 12, 20, -1};
+        int current = MorpheSettings.linkPreviewLimitSetting(activity);
+        int selected = labels.length - 1;
+        if (current <= 0) {
+            selected = 4;
+        } else {
+            for (int i = 0; i < 4; i++) {
+                if (values[i] == current) {
+                    selected = i;
+                    break;
+                }
+            }
+        }
+        MorpheDialog.choices(activity, "Maximum link previews", labels, selected, which -> {
+            if (which == labels.length - 1) {
+                customLinkPreviewLimit(activity, value);
+                return;
+            }
+            MorpheSettings.saveLinkPreviewLimit(activity, values[which]);
+            value.setText(MorpheSettings.linkPreviewLimitLabel(values[which]));
+        });
+    }
+
+    private void customLinkPreviewLimit(Activity activity, TextView value) {
+        android.widget.EditText input = new android.widget.EditText(activity);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("Number of previews");
+        int current = MorpheSettings.linkPreviewLimitSetting(activity);
+        if (current > 0) input.setText(String.valueOf(current));
+        int pad = Math.round(20 * activity.getResources().getDisplayMetrics().density);
+        input.setPadding(pad, pad, pad, pad);
+        LinearLayout page = MorpheDialog.page(activity, "Custom limit", "Number of previews");
+        input.setTextColor(MorpheDialog.text(activity));
+        input.setHintTextColor(MorpheDialog.sub(activity));
+        page.addView(input);
+        TextView cancel = MorpheDialog.action(activity, "Cancel", MorpheDialog.SUB);
+        TextView save = MorpheDialog.action(activity, "Save", MorpheDialog.GOLD);
+        page.addView(MorpheDialog.actions(activity, cancel, save));
+        android.app.AlertDialog[] shown = new android.app.AlertDialog[1];
+        cancel.setOnClickListener(v -> {
+            if (shown[0] != null) shown[0].dismiss();
+        });
+        save.setOnClickListener(v -> {
+            try {
+                int count = Integer.parseInt(input.getText().toString().trim());
+                if (count < 1) return;
+                MorpheSettings.saveLinkPreviewLimit(activity, count);
+                value.setText(MorpheSettings.linkPreviewLimitLabel(count));
+            } catch (NumberFormatException ignored) {
+                return;
             }
             if (shown[0] != null) shown[0].dismiss();
         });
