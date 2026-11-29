@@ -33,6 +33,7 @@ public final class MorpheSettings {
     private static final String KEY_INLINE = "comment_inline";
     private static final String KEY_PROFILE = "comment_profile_inline";
     private static final String KEY_AUTOPLAY = "comment_autoplay";
+    private static final String KEY_DOWNLOAD_GIF = "comment_download_gif";
     private static final String KEY_YOUTUBE_INLINE = "comment_youtube_inline";
     private static final String KEY_LIMIT = "comment_media_limit_mb";
     private static final String KEY_TOOLTIPS = "tooltips_disabled";
@@ -264,6 +265,10 @@ public final class MorpheSettings {
         return prefs(context).getBoolean(KEY_AUTOPLAY, true);
     }
 
+    public static boolean downloadCommentGif(Context context) {
+        return prefs(context).getBoolean(KEY_DOWNLOAD_GIF, true);
+    }
+
     /** Our YouTube picture preview. Off leaves the link to Joey's link preview. */
     public static boolean youtubeInline(Context context) {
         return prefs(context).getBoolean(KEY_YOUTUBE_INLINE, false);
@@ -328,6 +333,10 @@ public final class MorpheSettings {
 
     static void saveAutoplay(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(KEY_AUTOPLAY, enabled).commit();
+    }
+
+    static void saveDownloadCommentGif(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_DOWNLOAD_GIF, enabled).commit();
     }
 
     static void saveYoutubeInline(Context context, boolean enabled) {

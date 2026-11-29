@@ -85,6 +85,14 @@ val commentMediaPatch = bytecodePatch(
             """,
         )
 
+        DownloadMediaFingerprint.method.insertAt(
+            0,
+            """
+            invoke-static {p0, p1}, $EXTENSION->downloadUrl(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;
+            move-result-object p1
+            """,
+        )
+
         // q3 is only a return. Inserting leaves that return in place, so other patches can add their own calls.
         SettingsHookFingerprint.method.insertAt(
             0,

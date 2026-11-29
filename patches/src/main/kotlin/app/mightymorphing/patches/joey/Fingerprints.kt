@@ -643,3 +643,10 @@ object CommentPageShownFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf(),
 )
+
+object DownloadMediaFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/BaseActivity;",
+    name = "y1",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;"),
+)

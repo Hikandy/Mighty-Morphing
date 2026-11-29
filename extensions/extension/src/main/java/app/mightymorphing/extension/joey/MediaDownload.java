@@ -129,6 +129,7 @@ public final class MediaDownload {
 
     /** The feed is opening this post in the viewer. Keep it for the viewer's download button. */
     public static void note(Object submission) {
+        CommentMedia.clearPendingGif();
         if (submission == null) return;
         List<File> files = files(submission);
         catalog(submission, files);
@@ -138,6 +139,16 @@ public final class MediaDownload {
     /** The viewer calls Joey's save directly. Register the chosen name first. */
     public static void prepare(Activity activity, String url) {
         if (activity == null || url == null || url.isEmpty()) return;
+        url = CommentMedia.downloadUrl(activity, url);
+        if (CommentMedia.isCommentGif(url)) {
+            String suggested = CommentMedia.suggestedFileName(url);
+            if (suggested != null) {
+                String leaf = joeyLeaf(url);
+                NAMES.put(leaf, suggested);
+                pending = suggested;
+            }
+            return;
+        }
         String leaf = joeyLeaf(url);
         if (ARMED.remove(leaf) != null) return;
         File known = KNOWN.get(leaf);

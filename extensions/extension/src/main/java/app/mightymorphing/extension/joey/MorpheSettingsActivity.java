@@ -29,6 +29,7 @@ public final class MorpheSettingsActivity extends Activity {
     private View profileRow;
     private View youtubeRow;
     private View autoplayRow;
+    private View downloadGifRow;
     private View sizeRow;
     private View limitRow;
     private View dragRow;
@@ -87,6 +88,10 @@ public final class MorpheSettingsActivity extends Activity {
                         MorpheSettings.saveAutoplay(activity, checked);
                         applyCommentRows(activity);
                     });
+            downloadGifRow = toggleRow(activity, "Download GIFs as .gif",
+                    "Save inline comment GIFs as .gif instead of .mp4",
+                    MorpheSettings.downloadCommentGif(activity),
+                    (button, checked) -> MorpheSettings.saveDownloadCommentGif(activity, checked));
             sizeRow = sizeRow(activity);
             limitRow = limitRow(activity);
             handleRow = toggleRow(activity, "Invisible handle", "Hide the corner handle. Dragging still resizes",
@@ -108,6 +113,7 @@ public final class MorpheSettingsActivity extends Activity {
             sheet.addView(profileRow);
             sheet.addView(youtubeRow);
             sheet.addView(autoplayRow);
+            sheet.addView(downloadGifRow);
             sheet.addView(limitRow);
             sheet.addView(sizeRow);
             sheet.addView(dragRow);
@@ -367,6 +373,7 @@ public final class MorpheSettingsActivity extends Activity {
         setRowEnabled(profileRow, inline);
         setRowEnabled(youtubeRow, inline);
         setRowEnabled(autoplayRow, inline);
+        setRowEnabled(downloadGifRow, inline);
         setRowEnabled(sizeRow, inline);
         setRowEnabled(limitRow, inline && MorpheSettings.autoplay(activity));
         setRowEnabled(dragRow, inline);
