@@ -933,3 +933,31 @@ object IamaVisibleFingerprint : Fingerprint(
     returnType = "V",
     parameters = emptyList(),
 )
+
+object RemoteConfigInitFingerprint : Fingerprint(
+    definingClass = "Lzd/w0;",
+    name = "T0",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object RemoteConfigFetchFingerprint : Fingerprint(
+    definingClass = "Lzd/w0;",
+    name = "m",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object SubInfoGuyInitFingerprint : Fingerprint(
+    definingClass = "Lqd/h;",
+    name = "<init>",
+    returnType = "V",
+    parameters = listOf("Landroid/view/ViewGroup;", "Ljava/lang/String;"),
+)
+
+object SubInfoGuyFetchFingerprint : Fingerprint(
+    definingClass = "Lqd/h\$s;",
+    name = "i",
+    returnType = "Ljava/lang/Void;",
+    parameters = listOf("[Ljava/lang/Void;"),
+)
