@@ -63,9 +63,9 @@ public final class ReplyCard {
             if (editComment || editPost) {
                 card = tagCard(activity, palette, editPost ? "Editing your post" : "Editing your comment");
             } else if (kind.endsWith(".Submission")) {
-                card = postCard(activity, palette, target);
+                card = postCard(activity, palette, parent, target);
             } else if (kind.endsWith(".Comment")) {
-                card = commentCard(activity, palette, target);
+                card = commentCard(activity, palette, parent, target);
             }
             if (card != null) {
                 card.setTag(CARD);
@@ -82,7 +82,8 @@ public final class ReplyCard {
         }
     }
 
-    private static View commentCard(Activity activity, ModernUi.Palette palette, Object comment) {
+    private static View commentCard(Activity activity, ModernUi.Palette palette,
+                                    LinearLayout parent, Object comment) {
         String author = text(comment, "N");
         String body = null;
         View joey = find(activity, "parentComment");
@@ -92,10 +93,11 @@ public final class ReplyCard {
         if (TextUtils.isEmpty(body)) body = text(comment, "P");
         if (TextUtils.isEmpty(author) && TextUtils.isEmpty(body)) return null;
         String who = TextUtils.isEmpty(author) ? "" : "u/" + author;
-        return build(activity, palette, who, age(comment), body, null);
+        return build(activity, palette, parent, who, age(comment), body, null);
     }
 
-    private static View postCard(Activity activity, ModernUi.Palette palette, Object post) {
+    private static View postCard(Activity activity, ModernUi.Palette palette,
+                                 LinearLayout parent, Object post) {
         String title = text(post, "d0");
         if (TextUtils.isEmpty(title)) return null;
         String sub = text(post, "Z");
@@ -112,7 +114,7 @@ public final class ReplyCard {
             line.append("u/").append(author);
         }
         String body = text(post, "U");
-        return build(activity, palette, line.toString(), age(post), body, title);
+        return build(activity, palette, parent, line.toString(), age(post), body, title);
     }
 
     /** A one-line card that only says what the screen is doing. */
@@ -128,11 +130,12 @@ public final class ReplyCard {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(Math.round(8 * d), Math.round(8 * d), Math.round(8 * d), Math.round(4 * d));
         tag.setLayoutParams(lp);
+        makeNonFocusable(tag);
         return tag;
     }
 
-    private static View build(Activity activity, ModernUi.Palette palette, String who, String age,
-                              String body, String title) {
+    private static View build(Activity activity, ModernUi.Palette palette, LinearLayout parent,
+                              String who, String age, String body, String title) {
         float d = activity.getResources().getDisplayMetrics().density;
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -143,10 +146,12 @@ public final class ReplyCard {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         outer.setMargins(Math.round(8 * d), Math.round(8 * d), Math.round(8 * d), Math.round(4 * d));
         card.setLayoutParams(outer);
+        makeNonFocusable(card);
 
         LinearLayout head = new LinearLayout(activity);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        makeNonFocusable(head);
         TextView who1 = new TextView(activity);
         String line = who + (TextUtils.isEmpty(age) ? "" : (who.isEmpty() ? "" : " · ") + age);
         who1.setText(line);
@@ -155,11 +160,13 @@ public final class ReplyCard {
         if (title == null) who1.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         who1.setSingleLine(true);
         who1.setEllipsize(TextUtils.TruncateAt.END);
+        makeNonFocusable(who1);
         head.addView(who1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView chevron = new TextView(activity);
         chevron.setTextColor(palette.onSurfaceVariant);
         chevron.setTextSize(14);
         chevron.setVisibility(View.GONE);
+        makeNonFocusable(chevron);
         head.addView(chevron);
 
         if (title != null) {
@@ -169,6 +176,7 @@ public final class ReplyCard {
             heading.setTextSize(15);
             heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             heading.setPadding(0, 0, 0, 0);
+            makeNonFocusable(heading);
             card.addView(heading, 0, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
@@ -177,33 +185,57 @@ public final class ReplyCard {
         if (TextUtils.isEmpty(body)) return card;
         ScrollView holder = new ScrollView(activity);
         holder.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        holder.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        makeNonFocusable(holder);
         TextView text = new TextView(activity);
         text.setText(body.trim());
         text.setTextColor(palette.onSurfaceVariant);
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         text.setPadding(0, Math.round(4 * d), 0, 0);
+        makeNonFocusable(text);
         holder.addView(text, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.addView(holder, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        int maxHeight = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.40f);
         boolean[] open = new boolean[1];
         int[] lines = new int[1];
         Runnable paint = () -> {
             chevron.setText(open[0] ? "▴" : "▾");
             ViewGroup.LayoutParams lp = holder.getLayoutParams();
+            int targetHeight;
             if (open[0]) {
                 text.setMaxLines(Integer.MAX_VALUE);
                 text.setEllipsize(null);
-                lp.height = lines[0] > ROOMY ? maxHeight : ViewGroup.LayoutParams.WRAP_CONTENT;
+                targetHeight = computeExpandedHolderHeight(activity, parent, card, holder, text, d);
             } else {
                 text.setMaxLines(PEEK);
                 text.setEllipsize(TextUtils.TruncateAt.END);
-                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                targetHeight = ViewGroup.LayoutParams.WRAP_CONTENT;
             }
-            holder.setLayoutParams(lp);
+            if (lp.height != targetHeight) {
+                lp.height = targetHeight;
+                holder.setLayoutParams(lp);
+            }
         };
+        View.OnLayoutChangeListener parentLayoutListener =
+                (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                    if ((bottom - top) != (oldBottom - oldTop) && open[0] && lines[0] > 0) {
+                        card.post(paint);
+                    }
+                };
+        parent.addOnLayoutChangeListener(parentLayoutListener);
+        card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                parent.removeOnLayoutChangeListener(parentLayoutListener);
+                card.removeOnAttachStateChangeListener(this);
+            }
+        });
         // The line count is only known once the text has been laid out at this width.
         text.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override
@@ -215,16 +247,80 @@ public final class ReplyCard {
                 if (lines[0] > PEEK) {
                     chevron.setVisibility(View.VISIBLE);
                     View.OnClickListener toggle = v -> {
+                        boolean keepIme = ReplyKeyboard.shouldPreserveIme(activity);
                         open[0] = !open[0];
                         paint.run();
+                        if (keepIme) ReplyKeyboard.preserveIme(activity);
                     };
                     card.setOnClickListener(toggle);
                 }
                 paint.run();
+                if (lines[0] > ROOMY || holder.getLayoutParams().height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                    return false;
+                }
                 return true;
             }
         });
         return card;
+    }
+
+    private static int computeExpandedHolderHeight(Activity activity, LinearLayout parent,
+                                                   LinearLayout card, ScrollView holder,
+                                                   TextView text, float d) {
+        int screenCap = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.40f);
+        int textH = text.getLayout() != null
+                ? text.getLayout().getHeight() + text.getTotalPaddingTop() + text.getTotalPaddingBottom()
+                : 0;
+        int parentH = parent.getHeight();
+        int cap;
+        if (parentH <= 0) {
+            cap = screenCap;
+        } else {
+            int siblingsH = 0;
+            for (int i = 0; i < parent.getChildCount(); i++) {
+                View child = parent.getChildAt(i);
+                if (child == card || child.getVisibility() == View.GONE) continue;
+                ViewGroup.LayoutParams clp = child.getLayoutParams();
+                if (clp instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) clp;
+                    if (llp.weight > 0f) continue;
+                    siblingsH += llp.topMargin + llp.bottomMargin;
+                }
+                siblingsH += child.getHeight();
+            }
+            int cardChrome = card.getPaddingTop() + card.getPaddingBottom();
+            ViewGroup.LayoutParams cardLp = card.getLayoutParams();
+            if (cardLp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) cardLp;
+                cardChrome += mlp.topMargin + mlp.bottomMargin;
+            }
+            for (int i = 0; i < card.getChildCount(); i++) {
+                View child = card.getChildAt(i);
+                if (child == holder || child.getVisibility() == View.GONE) continue;
+                cardChrome += child.getHeight();
+                ViewGroup.LayoutParams clp = child.getLayoutParams();
+                if (clp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) clp;
+                    cardChrome += mlp.topMargin + mlp.bottomMargin;
+                }
+            }
+            int usable = parentH - siblingsH - cardChrome;
+            int minEditor = Math.round(112 * d);
+            if (usable <= Math.round(80 * d)) {
+                cap = Math.max(Math.round(40 * d), usable / 2);
+            } else if (usable - minEditor >= Math.round(64 * d)) {
+                cap = Math.min(screenCap, usable - minEditor);
+            } else {
+                cap = Math.min(screenCap, Math.max(Math.round(48 * d), usable / 2));
+            }
+        }
+        return (textH > 0 && textH <= cap) ? ViewGroup.LayoutParams.WRAP_CONTENT : cap;
+    }
+
+    private static void makeNonFocusable(View v) {
+        if (v == null) return;
+        v.setFocusable(false);
+        v.setFocusableInTouchMode(false);
     }
 
     private static String age(Object contribution) {

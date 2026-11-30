@@ -9,9 +9,9 @@ import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
+import app.morphe.patcher.util.smali.ExternalLabel
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
-import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val SIDEBAR_PRELOAD = "Lapp/mightymorphing/extension/joey/SidebarPreload;"
@@ -176,15 +176,9 @@ val autoLoadSidebarPatch = bytecodePatch(
         )
 
         SubInfoGuyInitFingerprint.method.apply {
-            val asyncTaskStart = instructions.indexOfFirst { ins ->
-                ins.opcode == Opcode.NEW_INSTANCE &&
-                    (ins as? ReferenceInstruction)?.reference?.toString() == "Lqd/h${'$'}s;"
-            }
-            if (asyncTaskStart < 0) {
-                throw PatchException("${definingClass}->$name has no new-instance Lqd/h\$s;")
-            }
+            val cacheCheckIndex = indexOfReference("Lqd/h;->h:Landroid/content/Context;") + 1
             insertAt(
-                asyncTaskStart,
+                cacheCheckIndex,
                 """
                 invoke-static {}, $ACCOUNT_MGR->q()$ACCOUNT_MGR
                 move-result-object v0
@@ -203,21 +197,21 @@ val autoLoadSidebarPatch = bytecodePatch(
                 iget-object v0, p0, Lqd/h;->b:Landroid/widget/FrameLayout;
                 if-eqz v0, :no_loading_frame
                 invoke-virtual {v0}, Landroid/view/ViewGroup;->removeAllViews()V
-                const/16 v2, 0x8
-                invoke-virtual {v0, v2}, Landroid/view/View;->setVisibility(I)V
+                const/16 p1, 0x8
+                invoke-virtual {v0, p1}, Landroid/view/View;->setVisibility(I)V
                 :no_loading_frame
                 iget-object v0, p0, Lqd/h;->c:Landroid/view/View;
                 if-eqz v0, :no_content_view
-                const/4 v2, 0x0
-                invoke-virtual {v0, v2}, Landroid/view/View;->setVisibility(I)V
+                const/4 p1, 0x0
+                invoke-virtual {v0, p1}, Landroid/view/View;->setVisibility(I)V
                 :no_content_view
                 invoke-static {}, Lec/e;->q()Lec/e;
                 move-result-object v0
                 invoke-virtual {v0, p0}, Lec/e;->c(Lec/e${'$'}c;)V
                 invoke-static {p0}, Lqd/h;->c(Lqd/h;)V
                 return-void
-                :cache_miss
                 """,
+                ExternalLabel("cache_miss", instructions[cacheCheckIndex]),
             )
         }
 
@@ -252,8 +246,8 @@ val autoLoadSidebarPatch = bytecodePatch(
                 const-string v$scratchReg, ""
                 :do_cache_put
                 invoke-static {v$scratchReg, v$subNameReg, v$modelReg}, $SIDEBAR_PRELOAD->putCached(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V
-                :skip_cache_put
                 """,
+                ExternalLabel("skip_cache_put", instructions[storeIdx + 1]),
             )
         }
 
