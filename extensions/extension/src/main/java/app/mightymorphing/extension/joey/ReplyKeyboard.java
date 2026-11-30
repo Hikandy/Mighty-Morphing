@@ -45,20 +45,18 @@ public final class ReplyKeyboard {
                         WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | adjust);
             }
 
-            View edit = findByName(activity, "ReplyEditor");
-            if (edit instanceof EditText && edit.getVisibility() == View.VISIBLE) {
-                revealOnFocus(activity, edit, false);
+            View editor = activeEditor(activity);
+            if (editor instanceof EditText) {
+                revealOnFocus(activity, editor, false);
                 return;
             }
-
-            View webView = findByName(activity, "editor_webview");
-            if (webView instanceof WebView && webView.getVisibility() == View.VISIBLE) {
+            if (editor instanceof WebView) {
                 PENDING_RICH.put(activity, Boolean.TRUE);
-                webView.postDelayed(() -> {
+                editor.postDelayed(() -> {
                     try {
                         if (isAlive(activity) && Boolean.TRUE.equals(PENDING_RICH.remove(activity))) {
-                            if (webView.getVisibility() == View.VISIBLE) {
-                                revealOnFocus(activity, webView, true);
+                            if (editor.getVisibility() == View.VISIBLE) {
+                                revealOnFocus(activity, editor, true);
                             }
                         }
                     } catch (Throwable ignored) {
@@ -67,6 +65,64 @@ public final class ReplyKeyboard {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /** Returns true when the IME is currently visible or the active editor has focus. */
+    public static boolean shouldPreserveIme(Activity activity) {
+        if (!isAlive(activity)) return false;
+        Window window = activity.getWindow();
+        if (window != null && isImeVisible(window.getDecorView())) {
+            return true;
+        }
+        View editor = activeEditor(activity);
+        return editor != null && editor.hasFocus();
+    }
+
+    /** Re-asserts editor focus and restores the soft keyboard if a UI resize dismissed it. */
+    public static void preserveIme(Activity activity) {
+        if (!isAlive(activity)) return;
+        View target = activeEditor(activity);
+        if (target == null) return;
+        Runnable keep = () -> {
+            try {
+                if (!isAlive(activity)
+                        || target.getVisibility() != View.VISIBLE
+                        || !target.hasWindowFocus()) {
+                    return;
+                }
+                if (!target.hasFocus()) {
+                    target.requestFocus();
+                }
+                Window window = activity.getWindow();
+                if (window == null || isImeVisible(window.getDecorView())) {
+                    return;
+                }
+                if (target instanceof WebView) {
+                    ((WebView) target).evaluateJavascript(
+                            "(function(){var e=document.querySelector('[contenteditable=\"true\"]')"
+                                    + "||document.querySelector('[contenteditable]')||document.body;"
+                                    + "if(e){e.focus();}})();",
+                            null);
+                }
+                showIme(target);
+            } catch (Throwable ignored) {
+            }
+        };
+        target.post(keep);
+        target.postDelayed(keep, 120L);
+    }
+
+    private static View activeEditor(Activity activity) {
+        if (!isAlive(activity)) return null;
+        View edit = findByName(activity, "ReplyEditor");
+        if (edit instanceof EditText && edit.getVisibility() == View.VISIBLE) {
+            return edit;
+        }
+        View webView = findByName(activity, "editor_webview");
+        if (webView instanceof WebView && webView.getVisibility() == View.VISIBLE) {
+            return webView;
+        }
+        return null;
     }
 
     /** Called when EditorActivity's Fancy/WYSIWYG WebView signals initizationStuff() is done. */
