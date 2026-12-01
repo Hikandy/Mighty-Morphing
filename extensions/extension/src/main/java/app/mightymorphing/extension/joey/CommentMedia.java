@@ -1341,10 +1341,21 @@ public final class CommentMedia {
         private volatile String resolvedGifUrl;
         private boolean pausedOffscreen;
         private boolean awaitingDraw;
+        private String cachedYoutubeLabel;
+        private String cachedYoutubeLabelSrc;
+        private int cachedYoutubeLabelW = -1;
         private final Rect visibleRect = new Rect();
         private final RectF scratchRect = new RectF();
         private final android.graphics.Path scratchPath = new android.graphics.Path();
         private final float[] youtubeRadii = new float[8];
+
+        private static final Paint CHROME_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private static final Paint LABEL_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private static final Paint KIND_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private static final android.graphics.Path PLAY_TRIANGLE = new android.graphics.Path();
+        private static int sVideoBadgeResId = -1;
+        private static int sVideoBadgeSwappedId;
+        private static Drawable sVideoBadgeIcon;
 
         MediaSpan(TextView view, String url, String href, boolean gif, boolean playLink, boolean unresolved, int w, int h, int targetH, int maxW, int maxH, boolean framed) {
             this.view = new WeakReference<>(view);
@@ -1616,56 +1627,88 @@ public final class CommentMedia {
         private void drawYoutubeChrome(Canvas canvas, float x, int dy) {
             float density = Resources.getSystem().getDisplayMetrics().density;
             float r = 6f * density;
-            RectF cardBox = new RectF(x, dy, x + width, dy + height);
-            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            bg.setColor(0xEE1E1E1E);
-            canvas.drawRoundRect(cardBox, r, r, bg);
+            scratchRect.set(x, dy, x + width, dy + height);
+            CHROME_PAINT.setStyle(Paint.Style.FILL);
+            CHROME_PAINT.setColor(0xEE1E1E1E);
+            canvas.drawRoundRect(scratchRect, r, r, CHROME_PAINT);
         }
 
         private void drawYoutubeChromeOverlay(Canvas canvas, float x, int dy) {
             float density = Resources.getSystem().getDisplayMetrics().density;
             float r = 6f * density;
-            RectF cardBox = new RectF(x, dy, x + width, dy + height);
-            Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-            stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeWidth(1.2f * density);
-            stroke.setColor(0x44FFFFFF);
-            canvas.drawRoundRect(cardBox, r, r, stroke);
+            scratchRect.set(x, dy, x + width, dy + height);
+            CHROME_PAINT.setStyle(Paint.Style.STROKE);
+            CHROME_PAINT.setStrokeWidth(1.2f * density);
+            CHROME_PAINT.setColor(0x44FFFFFF);
+            canvas.drawRoundRect(scratchRect, r, r, CHROME_PAINT);
 
-            String label = youtubeTitle != null && !youtubeTitle.isEmpty()
-                    ? youtubeTitle
-                    : href.replaceFirst("^https?://", "");
             float textSize = 11.5f * density;
-            Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            labelPaint.setTextSize(textSize);
-            labelPaint.setColor(0xFFEEEEEE);
-            float maxLabelW = width - 16f * density;
-            String text = label;
-            while (labelPaint.measureText(text) > maxLabelW && text.length() > 4) {
-                text = text.substring(0, text.length() - 2);
+            LABEL_PAINT.setStyle(Paint.Style.FILL);
+            LABEL_PAINT.setTextSize(textSize);
+            LABEL_PAINT.setColor(0xFFEEEEEE);
+            String rawSrc = youtubeTitle != null && !youtubeTitle.isEmpty()
+                    ? youtubeTitle
+                    : (href == null ? "" : href);
+            if (cachedYoutubeLabel == null
+                    || cachedYoutubeLabelW != width
+                    || !rawSrc.equals(cachedYoutubeLabelSrc)) {
+                String label = (youtubeTitle != null && !youtubeTitle.isEmpty())
+                        ? rawSrc
+                        : rawSrc.replaceFirst("^https?://", "");
+                float maxLabelW = width - 16f * density;
+                String text = label;
+                while (LABEL_PAINT.measureText(text) > maxLabelW && text.length() > 4) {
+                    text = text.substring(0, text.length() - 2);
+                }
+                if (!text.equals(label)) text = text + "...";
+                cachedYoutubeLabel = text;
+                cachedYoutubeLabelSrc = rawSrc;
+                cachedYoutubeLabelW = width;
             }
-            if (!text.equals(label)) text = text + "...";
             float textY = dy + drawH + (captionHeight() + textSize) / 2f - 2f * density;
-            canvas.drawText(text, x + 8f * density, textY, labelPaint);
+            canvas.drawText(cachedYoutubeLabel, x + 8f * density, textY, LABEL_PAINT);
         }
 
         private void drawTypeBadge(Canvas canvas, float x, int dy, String drawableName) {
             TextView tv = view.get();
             if (tv == null) return;
-            int id = tv.getResources().getIdentifier(drawableName, "drawable", tv.getContext().getPackageName());
+            Context ctx = tv.getContext();
+            int id;
+            if ("video_outline".equals(drawableName)) {
+                if (sVideoBadgeResId < 0) {
+                    sVideoBadgeResId = tv.getResources().getIdentifier(drawableName, "drawable", ctx.getPackageName());
+                }
+                id = sVideoBadgeResId;
+            } else {
+                id = tv.getResources().getIdentifier(drawableName, "drawable", ctx.getPackageName());
+            }
             if (id == 0) return;
-            android.graphics.drawable.Drawable icon = tv.getContext().getDrawable(ModernIcons.swap(tv.getContext(), id));
-            if (icon == null) return;
+            Drawable icon;
+            if ("video_outline".equals(drawableName)) {
+                int swapped = ModernIcons.swap(ctx, id);
+                if (sVideoBadgeIcon == null || sVideoBadgeSwappedId != swapped) {
+                    Drawable loaded = ctx.getDrawable(swapped);
+                    if (loaded == null) return;
+                    sVideoBadgeIcon = loaded.mutate();
+                    sVideoBadgeIcon.setTint(0xFFFFFFFF);
+                    sVideoBadgeSwappedId = swapped;
+                }
+                icon = sVideoBadgeIcon;
+            } else {
+                Drawable loaded = ctx.getDrawable(ModernIcons.swap(ctx, id));
+                if (loaded == null) return;
+                icon = loaded.mutate();
+                icon.setTint(0xFFFFFFFF);
+            }
             float density = Resources.getSystem().getDisplayMetrics().density;
             int box = Math.round(22f * density);
             int pad = Math.round(5f * density);
             int left = Math.round(x + width - box - pad);
             int top = dy + drawH - box - pad;
-            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            bg.setColor(0xCC000000);
-            canvas.drawRoundRect(left, top, left + box, top + box, 4f * density, 4f * density, bg);
-            icon = icon.mutate();
-            icon.setTint(0xFFFFFFFF);
+            CHROME_PAINT.setStyle(Paint.Style.FILL);
+            CHROME_PAINT.setColor(0xCC000000);
+            scratchRect.set(left, top, left + box, top + box);
+            canvas.drawRoundRect(scratchRect, 4f * density, 4f * density, CHROME_PAINT);
             int inset = Math.round(4f * density);
             icon.setBounds(left + inset, top + inset, left + box - inset, top + box - inset);
             icon.draw(canvas);
@@ -1677,16 +1720,16 @@ public final class CommentMedia {
             float cx = x + width / 2f;
             float cy = dy + (youtube ? drawH : height) / 2f;
             float radius = 22f * density;
-            Paint disc = new Paint(Paint.ANTI_ALIAS_FLAG);
-            disc.setColor(0xCC000000);
-            canvas.drawCircle(cx, cy, radius, disc);
-            android.graphics.Path triangle = new android.graphics.Path();
-            triangle.moveTo(cx - radius * 0.28f, cy - radius * 0.42f);
-            triangle.lineTo(cx - radius * 0.28f, cy + radius * 0.42f);
-            triangle.lineTo(cx + radius * 0.46f, cy);
-            triangle.close();
-            disc.setColor(0xFFFFFFFF);
-            canvas.drawPath(triangle, disc);
+            CHROME_PAINT.setStyle(Paint.Style.FILL);
+            CHROME_PAINT.setColor(0xCC000000);
+            canvas.drawCircle(cx, cy, radius, CHROME_PAINT);
+            PLAY_TRIANGLE.rewind();
+            PLAY_TRIANGLE.moveTo(cx - radius * 0.28f, cy - radius * 0.42f);
+            PLAY_TRIANGLE.lineTo(cx - radius * 0.28f, cy + radius * 0.42f);
+            PLAY_TRIANGLE.lineTo(cx + radius * 0.46f, cy);
+            PLAY_TRIANGLE.close();
+            CHROME_PAINT.setColor(0xFFFFFFFF);
+            canvas.drawPath(PLAY_TRIANGLE, CHROME_PAINT);
         }
 
         private void drawKind(Canvas canvas, float x, int dy, String label) {
@@ -1838,7 +1881,7 @@ public final class CommentMedia {
                     MAIN.post(() -> attachPreview(preview));
                     return true;
                 }
-                Object decoded = decode(source, grab.bytes, decodeH);
+                Object decoded = decode(source, grab.bytes, decodeH, animated);
                 if (decoded == null) return false;
                 MAIN.post(() -> {
                     if (markPlay) previewOnly = true;
@@ -1873,7 +1916,7 @@ public final class CommentMedia {
             try {
                 Grab grab = fetch(source, limit);
                 if (grab == null || grab.bytes == null || grab.partial) return null;
-                Object decoded = decode(source, grab.bytes, decodeH);
+                Object decoded = decode(source, grab.bytes, decodeH, animated);
                 return decoded instanceof Drawable ? (Drawable) decoded : null;
             } catch (Throwable t) {
                 Log.d(TAG, "load failed " + source + ": " + t);
@@ -2191,7 +2234,7 @@ public final class CommentMedia {
     }
 
     private static Bitmap scaleFrame(Bitmap frame, int targetH) {
-        int limit = Math.max(targetH * 4, 1);
+        int limit = Math.max(targetH * 2, 1);
         if (frame.getHeight() <= limit) return frame;
         int width = Math.max(1, frame.getWidth() * limit / frame.getHeight());
         Bitmap scaled = Bitmap.createScaledBitmap(frame, width, limit, true);
@@ -2263,14 +2306,14 @@ public final class CommentMedia {
                 && a.getPixel(Math.max(0, x / 2), Math.max(0, y / 2)) == b.getPixel(Math.max(0, x / 2), Math.max(0, y / 2));
     }
 
-    private static Object decode(String url, byte[] bytes, int targetH) throws Exception {
+    private static Object decode(String url, byte[] bytes, int targetH, boolean animated) throws Exception {
+        int limit = Math.max(targetH * (animated ? 2 : 4), 1);
         if (Build.VERSION.SDK_INT >= 28) {
             ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(bytes));
             return ImageDecoder.decodeDrawable(source, (decoder, info, src) -> {
                 int h = info.getSize().getHeight();
                 int w = info.getSize().getWidth();
                 NATIVE_WIDTH.put(url, w);
-                int limit = Math.max(targetH * 4, 1);
                 if (h > limit) {
                     decoder.setTargetSize(Math.max(1, w * limit / h), limit);
                 }
@@ -2282,7 +2325,7 @@ public final class CommentMedia {
         NATIVE_WIDTH.put(url, bounds.outWidth);
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inSampleSize = 1;
-        while (bounds.outHeight / (opts.inSampleSize * 2) >= targetH * 4) opts.inSampleSize *= 2;
+        while (bounds.outHeight / (opts.inSampleSize * 2) >= limit) opts.inSampleSize *= 2;
         Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
         return bitmap == null ? null : new BitmapDrawable(Resources.getSystem(), bitmap);
     }
@@ -2583,10 +2626,10 @@ public final class CommentMedia {
     }
 
     private static Paint kindPaint(float density) {
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setTextSize(11f * density);
-        paint.setTypeface(android.graphics.Typeface.SANS_SERIF);
-        return paint;
+        MediaSpan.KIND_PAINT.setStyle(Paint.Style.FILL);
+        MediaSpan.KIND_PAINT.setTextSize(11f * density);
+        MediaSpan.KIND_PAINT.setTypeface(android.graphics.Typeface.SANS_SERIF);
+        return MediaSpan.KIND_PAINT;
     }
 
     private static void drawKindLabel(Canvas canvas, String label, float x, float y, float density) {
@@ -2602,8 +2645,6 @@ public final class CommentMedia {
     }
 
     private static final class KindBadge extends Drawable {
-        private final Paint disc = new Paint(Paint.ANTI_ALIAS_FLAG);
-
         KindBadge() {
         }
 
@@ -2615,15 +2656,16 @@ public final class CommentMedia {
             float cx = bounds.exactCenterX();
             float cy = bounds.exactCenterY();
             float radius = 22f * density;
-            disc.setColor(0xCC000000);
-            canvas.drawCircle(cx, cy, radius, disc);
-            android.graphics.Path triangle = new android.graphics.Path();
-            triangle.moveTo(cx - radius * 0.28f, cy - radius * 0.42f);
-            triangle.lineTo(cx - radius * 0.28f, cy + radius * 0.42f);
-            triangle.lineTo(cx + radius * 0.46f, cy);
-            triangle.close();
-            disc.setColor(0xFFFFFFFF);
-            canvas.drawPath(triangle, disc);
+            MediaSpan.CHROME_PAINT.setStyle(Paint.Style.FILL);
+            MediaSpan.CHROME_PAINT.setColor(0xCC000000);
+            canvas.drawCircle(cx, cy, radius, MediaSpan.CHROME_PAINT);
+            MediaSpan.PLAY_TRIANGLE.rewind();
+            MediaSpan.PLAY_TRIANGLE.moveTo(cx - radius * 0.28f, cy - radius * 0.42f);
+            MediaSpan.PLAY_TRIANGLE.lineTo(cx - radius * 0.28f, cy + radius * 0.42f);
+            MediaSpan.PLAY_TRIANGLE.lineTo(cx + radius * 0.46f, cy);
+            MediaSpan.PLAY_TRIANGLE.close();
+            MediaSpan.CHROME_PAINT.setColor(0xFFFFFFFF);
+            canvas.drawPath(MediaSpan.PLAY_TRIANGLE, MediaSpan.CHROME_PAINT);
             Paint measure = kindPaint(density);
             float textWidth = measure.measureText("gif");
             drawKindLabel(canvas, "gif", bounds.right - textWidth - 8f * density, bounds.top + 16f * density, density);

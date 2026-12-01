@@ -53,6 +53,14 @@ public final class MorpheSettings {
     private static boolean mediaEnhancementControls;
     private static boolean linkPreviewControls;
 
+    private static volatile Boolean sResizeEnabled;
+    private static volatile Boolean sInvisibleHand;
+    private static volatile Boolean sInlineComments;
+    private static volatile Boolean sAutoplay;
+    private static volatile boolean sPrefsWatched;
+    private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_WATCH =
+            (sp, key) -> clearCache(key);
+
     private MorpheSettings() {
     }
 
@@ -197,11 +205,21 @@ public final class MorpheSettings {
     }
 
     public static boolean resizeEnabled(Context context) {
-        return prefs(context).getBoolean(KEY_RESIZE, false);
+        Boolean cached = sResizeEnabled;
+        if (cached != null) return cached;
+        if (context == null) return false;
+        boolean value = watchedPrefs(context).getBoolean(KEY_RESIZE, false);
+        sResizeEnabled = value;
+        return value;
     }
 
     public static boolean invisibleHand(Context context) {
-        return prefs(context).getBoolean(KEY_INVISIBLE, false);
+        Boolean cached = sInvisibleHand;
+        if (cached != null) return cached;
+        if (context == null) return false;
+        boolean value = watchedPrefs(context).getBoolean(KEY_INVISIBLE, false);
+        sInvisibleHand = value;
+        return value;
     }
 
     public static int sizeDp(Context context) {
@@ -220,7 +238,12 @@ public final class MorpheSettings {
     }
 
     public static boolean inlineComments(Context context) {
-        return prefs(context).getBoolean(KEY_INLINE, true);
+        Boolean cached = sInlineComments;
+        if (cached != null) return cached;
+        if (context == null) return true;
+        boolean value = watchedPrefs(context).getBoolean(KEY_INLINE, true);
+        sInlineComments = value;
+        return value;
     }
 
     /** Profile comments follow this only while inline previews are on. */
@@ -239,7 +262,12 @@ public final class MorpheSettings {
     }
 
     public static boolean autoplay(Context context) {
-        return prefs(context).getBoolean(KEY_AUTOPLAY, true);
+        Boolean cached = sAutoplay;
+        if (cached != null) return cached;
+        if (context == null) return true;
+        boolean value = watchedPrefs(context).getBoolean(KEY_AUTOPLAY, true);
+        sAutoplay = value;
+        return value;
     }
 
     public static boolean downloadCommentGif(Context context) {
@@ -310,11 +338,13 @@ public final class MorpheSettings {
     }
 
     static void saveResize(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean(KEY_RESIZE, enabled).commit();
+        sResizeEnabled = enabled;
+        watchedPrefs(context).edit().putBoolean(KEY_RESIZE, enabled).commit();
     }
 
     static void saveInvisibleHand(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean(KEY_INVISIBLE, enabled).commit();
+        sInvisibleHand = enabled;
+        watchedPrefs(context).edit().putBoolean(KEY_INVISIBLE, enabled).commit();
     }
 
     static void saveSize(Context context, int index) {
@@ -322,7 +352,8 @@ public final class MorpheSettings {
     }
 
     static void saveInline(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean(KEY_INLINE, enabled).commit();
+        sInlineComments = enabled;
+        watchedPrefs(context).edit().putBoolean(KEY_INLINE, enabled).commit();
     }
 
     static void saveProfile(Context context, boolean enabled) {
@@ -330,7 +361,8 @@ public final class MorpheSettings {
     }
 
     static void saveAutoplay(Context context, boolean enabled) {
-        prefs(context).edit().putBoolean(KEY_AUTOPLAY, enabled).commit();
+        sAutoplay = enabled;
+        watchedPrefs(context).edit().putBoolean(KEY_AUTOPLAY, enabled).commit();
     }
 
     static void saveDownloadCommentGif(Context context, boolean enabled) {
@@ -476,8 +508,36 @@ public final class MorpheSettings {
         return null;
     }
 
+    private static void clearCache(String key) {
+        if (key == null) {
+            sResizeEnabled = null;
+            sInvisibleHand = null;
+            sInlineComments = null;
+            sAutoplay = null;
+            return;
+        }
+        if (KEY_RESIZE.equals(key)) sResizeEnabled = null;
+        else if (KEY_INVISIBLE.equals(key)) sInvisibleHand = null;
+        else if (KEY_INLINE.equals(key)) sInlineComments = null;
+        else if (KEY_AUTOPLAY.equals(key)) sAutoplay = null;
+    }
+
+    private static SharedPreferences watchedPrefs(Context context) {
+        SharedPreferences sp = prefs(context);
+        if (!sPrefsWatched) {
+            synchronized (MorpheSettings.class) {
+                if (!sPrefsWatched) {
+                    sPrefsWatched = true;
+                    sp.registerOnSharedPreferenceChangeListener(PREFS_WATCH);
+                }
+            }
+        }
+        return sp;
+    }
+
     private static SharedPreferences prefs(Context context) {
-        return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Context app = context.getApplicationContext();
+        return (app != null ? app : context).getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     private static int currentScroll(View root) {
