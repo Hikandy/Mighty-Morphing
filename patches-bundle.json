@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-01T12:23:57",
-  "description": "## 1.6.9\n\n### 🐛 Bug Fixes\n\n* **Inline comment media:** Fix inline comment GIFs freezing on scroll (under RecyclerView prefetch, offscreen pause, `mCachedViews` detach/reattach, and hardware-accelerated RenderNode caching) by adding `CommentGifWatcher` to resume paused GIFs and invalidate their `TextView` when scrolled back into view while keeping offscreen pausing and zero idle listener overhead; also stop and clean up old animated spans when comment views are recycled.",
-  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.6.9/patches-1.6.9.mpp",
+  "created_at": "2026-12-01T18:02:57",
+  "description": "## 1.6.10\n\n### ⚡ Battery & Performance Efficiency\n\n* **Battery efficiency:** Tighten ExoPlayer's default feed video buffer (5 s min / 15 s max instead of 50 s / 50 s) to cut wasted streaming on fast scrolls, silence residual Crashlytics key/breadcrumb background logging (`Lzd/p;`), remove leftover Activity pause Play Billing checks (`Lo/o/joey/Billing/c;`), and unbind the idle `:filedownloader` process via `BatteryCleanup` once downloads finish.\n* **Inline comment media & Morphe Settings:** Lower animated GIF/preview decode oversampling from `4×` to `2×` (keeping `4×` for static images), cache hot preference flags in `MorpheSettings` with change-listener invalidation, and reuse `Paint` / `Path` / badge drawable / YouTube caption objects instead of allocating per frame.\n* **Modern UI:** Fast-exit `enforceBanner()` when the collapsing subreddit banner is scrolled offscreen and cache status bar height per orientation.",
+  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.6.10/patches-1.6.10.mpp",
   "signature_download_url": "",
-  "version": "1.6.9"
+  "version": "1.6.10"
 }
