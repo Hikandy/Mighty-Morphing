@@ -1137,6 +1137,7 @@ public final class CommentMedia {
     public static void bind(TextView view, SpannableStringBuilder text) {
         if (view == null || text == null) return;
         try {
+            CommentGifWatcher.clear(view);
             ImageSpan[] spans = text.getSpans(0, text.length(), ImageSpan.class);
             attachPlayerLinks(view, text);
             if (spans == null || spans.length == 0) return;
@@ -1324,7 +1325,8 @@ public final class CommentMedia {
         }
     }
 
-    static final class MediaSpan extends ReplacementSpan implements Drawable.Callback {
+    static final class MediaSpan extends ReplacementSpan
+            implements Drawable.Callback, CommentGifWatcher.AnimatedSpan {
         private final WeakReference<TextView> view;
         private final String url;
         final String href;
@@ -1353,6 +1355,7 @@ public final class CommentMedia {
         private List<Drawable> tiles;
         private volatile String resolvedGifUrl;
         private boolean pausedOffscreen;
+        private boolean awaitingDraw;
         private final Rect visibleRect = new Rect();
         private final RectF scratchRect = new RectF();
         private final android.graphics.Path scratchPath = new android.graphics.Path();
@@ -1516,9 +1519,23 @@ public final class CommentMedia {
                 drawGrip(canvas, x, dy);
                 return;
             }
-            if (pausedOffscreen && !previewOnly && drawable instanceof Animatable) {
-                pausedOffscreen = false;
-                ((Animatable) drawable).start();
+            if (!previewOnly && drawable instanceof Animatable) {
+                TextView tv = view.get();
+                if (tv != null && CommentGifWatcher.isVisibleOnScreen(tv, visibleRect)) {
+                    Animatable anim = (Animatable) drawable;
+                    if (pausedOffscreen || !anim.isRunning()) {
+                        pausedOffscreen = false;
+                        drawable.setCallback(this);
+                        anim.start();
+                    }
+                    if (awaitingDraw) {
+                        awaitingDraw = false;
+                        CommentGifWatcher.onDrawn(tv);
+                    }
+                } else {
+                    pauseOffscreen();
+                    if (tv != null) CommentGifWatcher.onPaused(tv, this);
+                }
             }
             if (tiles != null && tiles.size() > 1) {
                 int row = dy;
@@ -1903,6 +1920,10 @@ public final class CommentMedia {
             TextView tv = view.get();
             if (tv == null || !(decoded instanceof Drawable)) return;
             Drawable d = (Drawable) decoded;
+            if (d instanceof Animatable && !shown(tv)) {
+                d.setCallback(null);
+                return;
+            }
             int oldW = width;
             int oldH = height;
             intrinsicW = Math.max(0, d.getIntrinsicWidth());
@@ -1912,14 +1933,18 @@ public final class CommentMedia {
             if (fixedHeight) height = oldH;
             drawH = Math.max(1, height - captionHeight());
             pausedOffscreen = false;
+            awaitingDraw = false;
             drawable = d;
             d.setCallback(this);
-            if (gif && !MorpheSettings.autoplay(tv.getContext())) previewOnly = true;
+            if ((gif || d instanceof Animatable) && !MorpheSettings.autoplay(tv.getContext())) previewOnly = true;
             if (d instanceof Animatable && !previewOnly) {
-                if (tv.isAttachedToWindow() && tv.getWindowVisibility() == View.VISIBLE && tv.isShown()) {
+                if (CommentGifWatcher.isVisibleOnScreen(tv, visibleRect)) {
+                    awaitingDraw = true;
+                    CommentGifWatcher.watch(tv, this);
                     ((Animatable) d).start();
                 } else {
                     pausedOffscreen = true;
+                    CommentGifWatcher.watch(tv, this);
                 }
             }
 
@@ -1943,18 +1968,78 @@ public final class CommentMedia {
         }
 
         @Override
+        public boolean isActiveAnimatedOn(TextView tv) {
+            return !previewOnly && drawable instanceof Animatable && shown(tv);
+        }
+
+        @Override
+        public boolean needsVisibilityWatch() {
+            return !previewOnly && drawable instanceof Animatable && (pausedOffscreen || awaitingDraw);
+        }
+
+        @Override
+        public boolean isAwaitingDraw() {
+            return awaitingDraw;
+        }
+
+        @Override
+        public boolean resumeFromVisibility(TextView tv) {
+            if (previewOnly || !(drawable instanceof Animatable)) {
+                pausedOffscreen = false;
+                awaitingDraw = false;
+                return false;
+            }
+            Animatable anim = (Animatable) drawable;
+            if (!pausedOffscreen && anim.isRunning()) return false;
+            pausedOffscreen = false;
+            awaitingDraw = true;
+            drawable.setCallback(this);
+            anim.start();
+            return true;
+        }
+
+        @Override
+        public void pauseOffscreen() {
+            Drawable d = drawable;
+            if (previewOnly || !(d instanceof Animatable)) {
+                pausedOffscreen = false;
+                awaitingDraw = false;
+                return;
+            }
+            MAIN.removeCallbacksAndMessages(d);
+            Animatable anim = (Animatable) d;
+            if (anim.isRunning()) anim.stop();
+            pausedOffscreen = true;
+            awaitingDraw = false;
+        }
+
+        @Override
+        public void stopForRecycle() {
+            Drawable d = drawable;
+            pausedOffscreen = false;
+            awaitingDraw = false;
+            if (d != null) {
+                MAIN.removeCallbacksAndMessages(d);
+                if (d instanceof Animatable) ((Animatable) d).stop();
+                d.setCallback(null);
+            }
+        }
+
+        @Override
         public void invalidateDrawable(Drawable who) {
             TextView tv = view.get();
             if (tv == null || !shown(tv)) {
+                if (who != null) MAIN.removeCallbacksAndMessages(who);
                 if (who instanceof Animatable) ((Animatable) who).stop();
-                who.setCallback(null);
+                if (who != null) who.setCallback(null);
+                pausedOffscreen = false;
+                awaitingDraw = false;
                 return;
             }
-            if (!tv.isAttachedToWindow() || tv.getWindowVisibility() != View.VISIBLE
-                    || !tv.isShown() || !tv.getGlobalVisibleRect(visibleRect)) {
+            if (!CommentGifWatcher.isVisibleOnScreen(tv, visibleRect)) {
                 if (who instanceof Animatable) {
-                    ((Animatable) who).stop();
-                    pausedOffscreen = true;
+                    pauseOffscreen();
+                    CommentGifWatcher.onPaused(tv, this);
                 }
                 return;
             }
