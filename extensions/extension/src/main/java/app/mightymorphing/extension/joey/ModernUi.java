@@ -101,6 +101,7 @@ public final class ModernUi {
     private static final WeakHashMap<View, String> RAIL_SIG = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> BANNER_WATCH = new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> BANNER_SIG = new WeakHashMap<>();
+    private static final android.graphics.Rect BANNER_VIS_RECT = new android.graphics.Rect();
     private static final WeakHashMap<View, Integer> TEXT_MIN_LINES = new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> ICON_MARGIN = new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> NAME_MARGIN = new WeakHashMap<>();
@@ -2005,6 +2006,14 @@ public final class ModernUi {
         if (banner.getLayoutParams() == null) return;
         Context context = banner.getContext();
         if (context == null || !isModernUiEnabled(context)) return;
+        View container = banner.getParent() instanceof View ? (View) banner.getParent() : null;
+        if (container == null) return;
+        View collapsing = container.getParent() instanceof View ? (View) container.getParent() : null;
+        Integer applied = BANNER_SIG.get(banner);
+        if (applied != null) {
+            View check = collapsing != null ? collapsing : container;
+            if (!check.isShown() || !check.getGlobalVisibleRect(BANNER_VIS_RECT)) return;
+        }
         int scale = bannerScale(context);
         boolean hidden = scale <= 0;
         float density = banner.getResources().getDisplayMetrics().density;
@@ -2023,19 +2032,21 @@ public final class ModernUi {
             lp.height = height;
             if (!banner.isInLayout()) banner.setLayoutParams(lp);
         }
-        View container = banner.getParent() instanceof View ? (View) banner.getParent() : null;
-        if (container == null) return;
         if (container.getVisibility() != View.VISIBLE) container.setVisibility(View.VISIBLE);
-        Activity host = activityOf(context);
-        int status = host == null ? 0 : statusBarHeight(host);
+        HeaderViews views = headerViews(banner, container);
+        int orient = banner.getResources().getConfiguration().orientation;
+        if (views.statusHeight < 0 || views.statusOrientation != orient) {
+            Activity host = activityOf(context);
+            views.statusHeight = host == null ? 0 : statusBarHeight(host);
+            views.statusOrientation = orient;
+        }
+        int status = views.statusHeight;
         if (container.getPaddingTop() != status) {
             container.setPadding(container.getPaddingLeft(), status, container.getPaddingRight(), container.getPaddingBottom());
         }
         // This runs before every draw. Repeating the text measure and the tab recolor
         // stalls a swipe, so the heavy pass only runs again when the header actually changes.
-        HeaderViews views = headerViews(banner, container);
         int signature = bannerSignature(banner, container, views, hidden, height);
-        Integer applied = BANNER_SIG.get(banner);
         if (applied != null && applied == signature) {
             // Joey can put the picture colour back over the blur between frames.
             clearPictureTint(banner);
@@ -2052,7 +2063,6 @@ public final class ModernUi {
         setSlot(container, "top_info_stats", true);
         anchorChips(container, banner);
         placeSlotCard(container, banner, hidden);
-        View collapsing = container.getParent() instanceof View ? (View) container.getParent() : null;
         Activity activity = activityOf(context);
         boolean home = homeFeed(activity);
         if (collapsing != null) {
@@ -2128,6 +2138,8 @@ public final class ModernUi {
         View toolbar;
         View hsv;
         boolean home;
+        int statusHeight = -1;
+        int statusOrientation = -1;
         private View card;
         private View wash;
 

@@ -961,3 +961,38 @@ object SubInfoGuyFetchFingerprint : Fingerprint(
     returnType = "Ljava/lang/Void;",
     parameters = listOf("[Ljava/lang/Void;"),
 )
+
+object ExoLoadControlFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/exoplayer2/DefaultLoadControl;",
+    name = "<init>",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object CrashlyticsKeyLogFingerprint : Fingerprint(
+    definingClass = "Lzd/p;",
+    name = "c",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;", "Ljava/lang/Object;"),
+)
+
+object CrashlyticsDeviceInfoFingerprint : Fingerprint(
+    definingClass = "Lzd/p;",
+    name = "d",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object BillingPauseCheckFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Billing/c;",
+    name = "A",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object DownloadServiceIdleStopFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Download/DownloadService\$b;",
+    name = "run",
+    returnType = "V",
+    parameters = emptyList(),
+)
