@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "patches": [
     {
       "name": "Arctic Shift restore",
@@ -29,8 +29,60 @@
       "options": []
     },
     {
+      "name": "Auto load sidebar",
+      "description": "Loads the subreddit sidebar automatically with a 350 ms settle debounce for ViewPager swipes and an account-scoped in-memory cache so revisiting recent tabs does not re-fetch sidebar info.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "o.o.joey",
+          "name": "Joey",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF6A00",
+          "signatures": null,
+          "targets": [
+            {
+              "version": "2.1.6.5",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
       "name": "Backup and restore",
       "description": "Saves your Joey and Morphe settings to a file. Access via Joey Settings - Morphe Settings.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "o.o.joey",
+          "name": "Joey",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF6A00",
+          "signatures": null,
+          "targets": [
+            {
+              "version": "2.1.6.5",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "Battery efficiency",
+      "description": "Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics, DataTransport, Remote Config listeners/fetches, Crashlytics breadcrumb/key logging, per-request analytics regex matching, Play Billing reconnects and pause checks, PiracyChecker, and the defunct Gfycat SDK; tightens ExoPlayer feed video buffering (5 s min / 15 s max) and unbinds the :filedownloader process after downloads finish.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -291,6 +343,32 @@
       "options": []
     },
     {
+      "name": "More link previews",
+      "description": "Removes Joey's 4-link preview limit in posts and comments, with an option to pick a preset, custom cap, or Unlimited in Joey Settings - Morphe Settings.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "o.o.joey",
+          "name": "Joey",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF6A00",
+          "signatures": null,
+          "targets": [
+            {
+              "version": "2.1.6.5",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
       "name": "Open Reddit share links",
       "description": "Opens Reddit share links straight to the right post or comment in Joey. For links from other apps, tick all links in Android Settings - Apps - Joey - Open by default.",
       "default": true,
@@ -319,6 +397,32 @@
     {
       "name": "RedGifs with sound",
       "description": "RedGifs clips play with their sound, in HD when it's available.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "o.o.joey",
+          "name": "Joey",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF6A00",
+          "signatures": null,
+          "targets": [
+            {
+              "version": "2.1.6.5",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "Reply auto open keyboard",
+      "description": "Opens the keyboard automatically when replying to a comment or post, or editing a comment.",
       "default": true,
       "category": null,
       "compatiblePackages": [
