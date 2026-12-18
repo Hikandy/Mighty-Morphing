@@ -1184,6 +1184,7 @@ public final class CommentMedia {
 
     private static final Map<String, Float> SCALES = new HashMap<>();
     private static final Map<String, Integer> NATIVE_WIDTH = new ConcurrentHashMap<>();
+    private static final LruCache<String, int[]> KNOWN_SIZES = new LruCache<>(256);
     private static WeakReference<TextView> pressedView;
     private static MediaSpan pressedSpan;
     private static float pressedX;
@@ -1280,7 +1281,7 @@ public final class CommentMedia {
         MediaSpan[] spans = text.getSpans(layout.getLineStart(line), layout.getLineEnd(line), MediaSpan.class);
         int baseline = layout.getLineBaseline(line);
         for (MediaSpan span : spans) {
-            if (!span.framed) continue;
+            if (!span.framed || span.width <= 0 || span.height <= 0) continue;
             int start = text.getSpanStart(span);
             if (start < layout.getLineStart(line) || start >= layout.getLineEnd(line)) continue;
             float left = layout.getPrimaryHorizontal(start);
@@ -1302,7 +1303,7 @@ public final class CommentMedia {
         int baseline = layout.getLineBaseline(line);
         float handle = 28 * view.getResources().getDisplayMetrics().density;
         for (MediaSpan span : spans) {
-            if (!span.framed) continue;
+            if (!span.framed || span.width <= 0 || span.height <= 0) continue;
             int start = text.getSpanStart(span);
             if (start < layout.getLineStart(line) || start >= layout.getLineEnd(line)) continue;
             float left = layout.getPrimaryHorizontal(start);
@@ -1341,7 +1342,6 @@ public final class CommentMedia {
         private final Paint grip = new Paint(Paint.ANTI_ALIAS_FLAG);
         int width;
         int height;
-        private boolean fixedHeight;
         private int drawH;
         private int baseW;
         private int baseH;
@@ -1353,6 +1353,8 @@ public final class CommentMedia {
         private final boolean youtube;
         private String youtubeTitle;
         private List<Drawable> tiles;
+        private int[] tileBaseW;
+        private int[] tileBaseH;
         private volatile String resolvedGifUrl;
         private boolean pausedOffscreen;
         private boolean awaitingDraw;
@@ -1393,17 +1395,24 @@ public final class CommentMedia {
             grip.setStyle(Paint.Style.STROKE);
             // A comment video has no picture yet. Leave no grey box; the still fills this in when it loads.
             if (unresolved && playLink) {
-                fixedHeight = false;
                 width = 0;
                 height = 0;
                 drawH = 0;
             } else {
-                fixedHeight = framed && (w <= 0 || h <= 0);
-                fit(w, h);
+                int initW = w;
+                int initH = h;
+                if ((initW <= 0 || initH <= 0) && url != null) {
+                    int[] known = KNOWN_SIZES.get(url);
+                    if (known != null && known[0] > 0 && known[1] > 0) {
+                        initW = known[0];
+                        initH = known[1];
+                    }
+                }
+                fit(initW, initH);
+                captureBase();
+                applySavedScale();
+                drawH = Math.max(1, height - captionHeight());
             }
-            captureBase();
-            applySavedScale();
-            drawH = Math.max(1, height - captionHeight());
         }
 
         private void captureBase() {
@@ -1433,12 +1442,22 @@ public final class CommentMedia {
             int cap = Math.min(columnCap(), baseW * 4);
             int newW = Math.max(baseW, Math.min(cap, requestedW));
             int caption = captionHeight();
-            int imageBase = Math.max(1, baseH - caption);
-            int imageH = Math.max(1, Math.round(newW * (imageBase / (float) baseW)));
+            int imageH;
+            if (tiles != null && tiles.size() > 1 && tileBaseH != null && tileBaseH.length == tiles.size()) {
+                float scale = newW / (float) Math.max(1, baseW);
+                int gap = Math.round(4 * Resources.getSystem().getDisplayMetrics().density);
+                int total = 0;
+                for (int i = 0; i < tileBaseH.length; i++) {
+                    total += Math.max(1, Math.round(tileBaseH[i] * scale));
+                }
+                imageH = Math.max(1, total + gap * (tileBaseH.length - 1));
+            } else {
+                int imageBase = Math.max(1, baseH - caption);
+                imageH = Math.max(1, Math.round(newW * (imageBase / (float) baseW)));
+            }
             width = newW;
             height = imageH + caption;
             drawH = imageH;
-            fixedHeight = false;
         }
 
         private int captionHeight() {
@@ -1551,14 +1570,21 @@ public final class CommentMedia {
             if (tiles != null && tiles.size() > 1) {
                 int row = dy;
                 int gap = Math.round(4 * Resources.getSystem().getDisplayMetrics().density);
-                for (Drawable tile : tiles) {
-                    int tileH = Math.max(1, tile.getBounds().height());
+                float scale = baseW > 0 ? width / (float) baseW : 1f;
+                for (int i = 0; i < tiles.size(); i++) {
+                    Drawable tile = tiles.get(i);
+                    int tw = tileBaseW != null && i < tileBaseW.length
+                            ? Math.max(1, Math.round(tileBaseW[i] * scale))
+                            : Math.max(1, tile.getBounds().width());
+                    int th = tileBaseH != null && i < tileBaseH.length
+                            ? Math.max(1, Math.round(tileBaseH[i] * scale))
+                            : Math.max(1, tile.getBounds().height());
                     canvas.save();
                     canvas.translate(x, row);
-                    tile.setBounds(0, 0, width, tileH);
+                    tile.setBounds(0, 0, tw, th);
                     tile.draw(canvas);
                     canvas.restore();
-                    row += tileH + gap;
+                    row += th + gap;
                 }
                 drawGrip(canvas, x, dy);
                 return;
@@ -1792,7 +1818,7 @@ public final class CommentMedia {
                 LOADER.execute(this::resolveLink);
                 return;
             }
-            final int decodeH = height;
+            final int decodeH = height > 0 ? height : targetH;
             final boolean animated = gif;
             final boolean markPlay = playLink;
             TextView tv = view.get();
@@ -1809,7 +1835,7 @@ public final class CommentMedia {
                 Still still = redditPoster(host == null ? null : host.getContext(), url);
                 if (still != null && still.url != null && !still.url.isEmpty()) {
                     long limit = host == null ? 50L * 1024 * 1024 : MorpheSettings.mediaLimitBytes(host.getContext());
-                    if (loadUrl(still.url, height, false, true, limit)) return;
+                    if (loadUrl(still.url, height > 0 ? height : targetH, false, true, limit)) return;
                 }
                 Bitmap frame = videoFrame(host == null ? null : host.getContext(), videoId, url);
                 if (frame == null) {
@@ -1834,7 +1860,7 @@ public final class CommentMedia {
                     resolvedGifUrl = resolved;
                     if (href != null && !href.isEmpty()) PARSED_GIF_BY_HREF.put(href, resolved);
                 }
-                loadUrl(resolved, height, preview.animate, preview.play, limit);
+                loadUrl(resolved, height > 0 ? height : targetH, preview.animate, preview.play, limit);
                 return;
             }
             List<Drawable> loaded = new ArrayList<>();
@@ -1863,24 +1889,36 @@ public final class CommentMedia {
 
         private void showGallery(List<Drawable> loaded, int blockW, int blockH) {
             tiles = loaded;
+            tileBaseW = new int[loaded.size()];
+            tileBaseH = new int[loaded.size()];
+            for (int i = 0; i < loaded.size(); i++) {
+                Rect b = loaded.get(i).getBounds();
+                tileBaseW[i] = Math.max(1, b.width());
+                tileBaseH[i] = Math.max(1, b.height());
+            }
             drawable = loaded.get(0);
             int oldW = width;
             int oldH = height;
             width = blockW;
             height = blockH;
             drawH = blockH;
+            captureBase();
+            applySavedScale();
             TextView tv = view.get();
             if (tv == null) return;
-            CharSequence current = tv.getText();
-            if (current instanceof Spannable && (oldW != width || oldH != height)) {
-                Spannable sp = (Spannable) current;
-                int s = sp.getSpanStart(this);
-                if (s >= 0) {
-                    int e = sp.getSpanEnd(this);
-                    int f = sp.getSpanFlags(this);
-                    sp.removeSpan(this);
-                    sp.setSpan(this, s, e, f);
+            if (oldW != width || oldH != height) {
+                CharSequence current = tv.getText();
+                if (current instanceof Spannable) {
+                    Spannable sp = (Spannable) current;
+                    int s = sp.getSpanStart(this);
+                    if (s >= 0) {
+                        int e = sp.getSpanEnd(this);
+                        int f = sp.getSpanFlags(this);
+                        sp.removeSpan(this);
+                        sp.setSpan(this, s, e, f);
+                    }
                 }
+                tv.requestLayout();
             }
             tv.invalidate();
         }
@@ -1969,11 +2007,13 @@ public final class CommentMedia {
             }
             int oldW = width;
             int oldH = height;
-            intrinsicW = Math.max(0, d.getIntrinsicWidth());
-            fit(d.getIntrinsicWidth(), d.getIntrinsicHeight());
+            int iw = d.getIntrinsicWidth();
+            int ih = d.getIntrinsicHeight();
+            intrinsicW = Math.max(0, iw);
+            if (url != null && iw > 0 && ih > 0) KNOWN_SIZES.put(url, new int[]{iw, ih});
+            fit(iw, ih);
             captureBase();
             applySavedScale();
-            if (fixedHeight) height = oldH;
             drawH = Math.max(1, height - captionHeight());
             pausedOffscreen = false;
             awaitingDraw = false;
@@ -1991,16 +2031,19 @@ public final class CommentMedia {
                 }
             }
 
-            CharSequence current = tv.getText();
-            if (current instanceof Spannable) {
-                Spannable sp = (Spannable) current;
-                int s = sp.getSpanStart(this);
-                if (s >= 0 && (oldW != width || oldH != height)) {
-                    int e = sp.getSpanEnd(this);
-                    int f = sp.getSpanFlags(this);
-                    sp.removeSpan(this);
-                    sp.setSpan(this, s, e, f);
+            if (oldW != width || oldH != height) {
+                CharSequence current = tv.getText();
+                if (current instanceof Spannable) {
+                    Spannable sp = (Spannable) current;
+                    int s = sp.getSpanStart(this);
+                    if (s >= 0) {
+                        int e = sp.getSpanEnd(this);
+                        int f = sp.getSpanFlags(this);
+                        sp.removeSpan(this);
+                        sp.setSpan(this, s, e, f);
+                    }
                 }
+                tv.requestLayout();
             }
             tv.invalidate();
         }
@@ -2251,7 +2294,7 @@ public final class CommentMedia {
     private static Bitmap scaleFrame(Bitmap frame, int targetH) {
         int limit = Math.max(targetH * 2, 1);
         if (frame.getHeight() <= limit) return frame;
-        int width = Math.max(1, frame.getWidth() * limit / frame.getHeight());
+        int width = Math.max(1, Math.round((float) frame.getWidth() * limit / frame.getHeight()));
         Bitmap scaled = Bitmap.createScaledBitmap(frame, width, limit, true);
         if (scaled != frame) frame.recycle();
         return scaled;
@@ -2330,7 +2373,7 @@ public final class CommentMedia {
                 int w = info.getSize().getWidth();
                 NATIVE_WIDTH.put(url, w);
                 if (h > limit) {
-                    decoder.setTargetSize(Math.max(1, w * limit / h), limit);
+                    decoder.setTargetSize(Math.max(1, Math.round((float) w * limit / h)), limit);
                 }
             });
         }
