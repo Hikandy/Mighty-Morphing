@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-24T23:30:00",
-  "description": "## 1.8.5\n\n### Features\n* **YouTube native downloads:** Tapping the download icon on a YouTube video (in fullscreen `PhotoViewer` from posts or comments, or the floppy download button on feed post cards) now downloads the video with audio using chunked HTTP range requests, muxes adaptive tracks locally with zero re-encoding (`MediaExtractor`/`MediaMuxer`), and saves directly to Joey's configured download folder (with `MediaStore` fallback and custom filename support).\n* **Download UX & reliability:** Adds progress/completion notifications with tap-to-view, automatic re-extraction once if a cached URL expires mid-start, mixed-codec container fallback, and stale temp-file cleanup.",
-  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.5/patches-1.8.5.mpp",
+  "created_at": "2026-12-25T00:25:00",
+  "description": "## 1.8.6\n\n### Fixes\n* **YouTube native player:** Hardens YouTube URL parsing to handle Reddit Markdown backslash-escaped IDs (`\\_` / `%5C_`), HTML `&amp;` entities, `attribution_link?u=...` wrappers, URLs with illegal `URI` characters (spaces, brackets, pipes), `www.m.`/`gaming.` subdomains, `/vi/`, `?vi=`, `/u/<user>/`, `youtu.be/watch?v=...`, and scheme-less links — matching Joey's own parser so posts and comments no longer slip through to `YtActivity` WebView.\n* **YouTube native player:** Adds a backstop hook on `fb.a.I` (the sole `YtActivity` launcher) with video-ID bypass tracking so fallback to Joey never loops.",
+  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.6/patches-1.8.6.mpp",
   "signature_download_url": "",
-  "version": "1.8.5"
+  "version": "1.8.6"
 }

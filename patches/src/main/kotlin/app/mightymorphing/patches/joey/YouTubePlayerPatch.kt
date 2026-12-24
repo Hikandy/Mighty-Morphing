@@ -70,6 +70,18 @@ val youtubePlayerPatch = bytecodePatch(
             ExternalLabel("morphe_yt_intercept_skip", openContent.instructions[0]),
         )
 
+        val openYtActivity = OpenYouTubeActivityFingerprint.method
+        openYtActivity.insertAt(
+            0,
+            """
+            invoke-static {p0, p1}, $EXTENSION->interceptYtActivity(Landroid/content/Context;Ljava/lang/String;)Z
+            move-result v0
+            if-eqz v0, :morphe_yt_activity_skip
+            return-void
+            """,
+            ExternalLabel("morphe_yt_activity_skip", openYtActivity.instructions[0]),
+        )
+
         // id.a.l has registers=5, ins=5 (no v* locals). p1 is already stored in id.a.g at 0000
         // and overwritten immediately at the switch table lookup, so it is safe to reuse here.
         val resolver = MediaResolverLoadFingerprint.method

@@ -25,6 +25,7 @@ import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -75,6 +76,21 @@ public final class YouTubePlayer {
     private static final Pattern VIDEO_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
     private static final Pattern TIMESTAMP_HMS = Pattern.compile(
             "^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s?)?$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_HOST_PREFIX = Pattern.compile(
+            "(?:https?://)?(?:[a-z0-9-]+\\.)?(?:youtu\\.be|youtube(?:-nocookie)?\\.com)/",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_FALLBACK_SHORT = Pattern.compile(
+            "youtu\\.be/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_FALLBACK_QUERY = Pattern.compile(
+            "[?&](?:v|vi)=([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_FALLBACK_PATH = Pattern.compile(
+            "/(?:shorts|embed|live|vi?)/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_FALLBACK_USER = Pattern.compile(
+            "/u/\\w+/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_FALLBACK_TS = Pattern.compile(
+            "[?&#](?:t|start)=([0-9hms]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_FALLBACK_ATTR_U = Pattern.compile(
+            "[?&]u=([^&#]+)", Pattern.CASE_INSENSITIVE);
 
     private static final ExecutorService LOADER = CommentMedia.idlePool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -294,22 +310,62 @@ public final class YouTubePlayer {
             if (!MorpheSettings.youtubeExoPlayer(context)) return false;
             if (consumeBypass(url)) return false;
             ParsedLink parsed = parseUrl(url);
-            if (parsed == null) return false;
-
-            Class<?> photoViewer = Class.forName("o.o.joey.Activities.PhotoViewer");
-            Intent intent = new Intent(context, photoViewer);
-            intent.putExtra("url", url);
-            intent.putExtra("dp", url);
-            intent.putExtra("SAPVE", false);
-            if (!(context instanceof Activity)) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (parsed == null) {
+                if (url.toLowerCase(Locale.US).contains("youtu")) {
+                    Log.i(TAG, "parseUrl missed yt-like url=" + url);
+                }
+                return false;
             }
-            context.startActivity(intent);
+            launchPhotoViewer(context, parsed);
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "intercept failed: " + t.getClass().getSimpleName());
             return false;
         }
+    }
+
+    /**
+     * Backstop hooked at the start of fb.a.I(Context, String), the only launcher of YtActivity.
+     * Guarantees no YouTube URL recognized by Joey slips through to WebView.
+     */
+    public static boolean interceptYtActivity(Context context, String url) {
+        if (context == null || url == null || url.isEmpty()) return false;
+        try {
+            if (!MorpheSettings.youtubeExoPlayer(context)) return false;
+            ParsedLink parsed = parseUrl(url);
+            if (parsed == null) {
+                Log.i(TAG, "interceptYtActivity unparsed url=" + url);
+                return false;
+            }
+            if (consumeBypass("yt:" + parsed.videoId) || consumeBypass(url)) return false;
+            Log.i(TAG, "interceptYtActivity id=" + parsed.videoId);
+            launchPhotoViewer(context, parsed);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "interceptYtActivity failed: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    static String canonicalUrl(ParsedLink parsed) {
+        String base = "https://www.youtube.com/watch?v=" + parsed.videoId;
+        if (parsed.startMs > 0L) {
+            return base + "&t=" + (parsed.startMs / 1000L) + "s";
+        }
+        return base;
+    }
+
+    private static void launchPhotoViewer(Context context, ParsedLink parsed) throws Exception {
+        String target = canonicalUrl(parsed);
+        Class<?> photoViewer = Class.forName("o.o.joey.Activities.PhotoViewer");
+        Intent intent = new Intent(context, photoViewer);
+        intent.putExtra("url", target);
+        intent.putExtra("dp", target);
+        intent.putExtra("SAPVE", false);
+        if (!(context instanceof Activity)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        context.startActivity(intent);
     }
 
     static String syntheticKey(String videoId) {
@@ -589,65 +645,165 @@ public final class YouTubePlayer {
     // region parsing
 
     static ParsedLink parseUrl(String raw) {
-        if (raw == null || raw.isEmpty()) return null;
-        String trimmed = raw.trim();
-        URI uri;
+        return parseUrl(raw, 0);
+    }
+
+    private static ParsedLink parseUrl(String raw, int depth) {
+        if (raw == null || raw.isEmpty() || depth > 2) return null;
+        String s = raw.trim();
+        if (s.length() >= 2 && s.startsWith("<") && s.endsWith(">")) {
+            s = s.substring(1, s.length() - 1).trim();
+        }
+        if (s.isEmpty()) return null;
+        s = s.replace("&amp;", "&").replace("&AMP;", "&");
+        // Strip Reddit Markdown backslash escapes (matching Joey's zd.g0.b).
+        s = s.replace("\\", "").replace("%5C", "").replace("%5c", "");
+        String lower = s.toLowerCase(Locale.US);
+        if (s.startsWith("//")) {
+            s = "https:" + s;
+        } else if (lower.startsWith("www.youtube") || lower.startsWith("youtube.com/")
+                || lower.startsWith("m.youtube.com/") || lower.startsWith("music.youtube.com/")
+                || lower.startsWith("gaming.youtube.com/") || lower.startsWith("youtu.be/")) {
+            s = "https://" + s;
+        }
+
+        URI uri = null;
         try {
-            uri = URI.create(trimmed);
+            uri = URI.create(s);
         } catch (Throwable ignored) {
+        }
+
+        if (uri != null) {
+            String scheme = uri.getScheme();
+            if (scheme == null || (!scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("http"))) {
+                return null;
+            }
+            String host = uri.getHost();
+            if (host == null) return null;
+            String lowerHost = stripYouTubeSubdomains(host.toLowerCase(Locale.US));
+
+            boolean isShortHost = "youtu.be".equals(lowerHost);
+            boolean isYouTubeHost = "youtube.com".equals(lowerHost)
+                    || "music.youtube.com".equals(lowerHost)
+                    || "gaming.youtube.com".equals(lowerHost)
+                    || "youtube-nocookie.com".equals(lowerHost);
+            if (!isShortHost && !isYouTubeHost) return null;
+
+            String path = uri.getPath();
+            if (path == null) path = "";
+            String query = uri.getRawQuery();
+            String fragment = uri.getRawFragment();
+
+            if (!isShortHost && (path.equals("/attribution_link") || path.startsWith("/attribution_link/"))) {
+                String u = queryParam(query, "u");
+                if (u != null && !u.isEmpty()) {
+                    try {
+                        String decoded = URLDecoder.decode(u, "UTF-8");
+                        if (decoded.startsWith("/")) decoded = "https://www.youtube.com" + decoded;
+                        return parseUrl(decoded, depth + 1);
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+                return null;
+            }
+
+            String videoId = null;
+            if (isShortHost) {
+                if ("/watch".equals(path) || path.startsWith("/watch/")) {
+                    videoId = queryParam(query, "v");
+                    if (videoId == null) videoId = queryParam(query, "vi");
+                } else {
+                    videoId = firstSegment(path);
+                }
+            } else if ("/watch".equals(path) || path.startsWith("/watch/")) {
+                videoId = queryParam(query, "v");
+                if (videoId == null) videoId = queryParam(query, "vi");
+                if (videoId == null && path.startsWith("/watch/")) {
+                    videoId = firstSegment(path.substring("/watch/".length()));
+                }
+            } else if (path.startsWith("/shorts/")) {
+                videoId = firstSegment(path.substring("/shorts/".length()));
+            } else if (path.startsWith("/embed/")) {
+                videoId = firstSegment(path.substring("/embed/".length()));
+            } else if (path.startsWith("/live/")) {
+                videoId = firstSegment(path.substring("/live/".length()));
+            } else if (path.startsWith("/v/")) {
+                videoId = firstSegment(path.substring("/v/".length()));
+            } else if (path.startsWith("/vi/")) {
+                videoId = firstSegment(path.substring("/vi/".length()));
+            } else if (path.startsWith("/u/")) {
+                String afterU = path.substring("/u/".length());
+                int slash = afterU.indexOf('/');
+                if (slash >= 0 && slash + 1 < afterU.length()) {
+                    videoId = firstSegment(afterU.substring(slash + 1));
+                }
+            }
+
+            if (videoId == null || !VIDEO_ID.matcher(videoId).matches()) return null;
+
+            long startMs = parseTimestampMs(queryParam(query, "t"));
+            if (startMs <= 0L) startMs = parseTimestampMs(queryParam(query, "start"));
+            if (startMs <= 0L && fragment != null && !fragment.isEmpty()) {
+                String f = fragment;
+                if (f.startsWith("t=")) f = f.substring(2);
+                else if (f.startsWith("start=")) f = f.substring(6);
+                else {
+                    String ft = queryParam(f, "t");
+                    f = ft != null ? ft : "";
+                }
+                startMs = parseTimestampMs(f);
+            }
+            return new ParsedLink(videoId, startMs);
+        }
+
+        // Regex fallback when URI.create fails (e.g. spaces, brackets, or pipes in query/fragment).
+        if (!YT_HOST_PREFIX.matcher(s).find()) return null;
+        if (s.toLowerCase(Locale.US).contains("/attribution_link")) {
+            Matcher am = YT_FALLBACK_ATTR_U.matcher(s);
+            if (am.find()) {
+                try {
+                    String decoded = URLDecoder.decode(am.group(1), "UTF-8");
+                    if (decoded.startsWith("/")) decoded = "https://www.youtube.com" + decoded;
+                    return parseUrl(decoded, depth + 1);
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
             return null;
         }
-        String scheme = uri.getScheme();
-        if (scheme == null || (!scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("http"))) {
-            return null;
-        }
-        String host = uri.getHost();
-        if (host == null) return null;
-        String lowerHost = host.toLowerCase(Locale.US);
-        if (lowerHost.startsWith("www.")) lowerHost = lowerHost.substring(4);
-
-        boolean isShortHost = "youtu.be".equals(lowerHost);
-        boolean isYouTubeHost = "youtube.com".equals(lowerHost)
-                || "m.youtube.com".equals(lowerHost)
-                || "music.youtube.com".equals(lowerHost)
-                || "youtube-nocookie.com".equals(lowerHost);
-        if (!isShortHost && !isYouTubeHost) return null;
-
-        String path = uri.getPath();
-        if (path == null) path = "";
-        String query = uri.getRawQuery();
-        String fragment = uri.getRawFragment();
-
-        String videoId = null;
-        if (isShortHost) {
-            videoId = firstSegment(path);
-        } else if ("/watch".equals(path) || path.startsWith("/watch/")) {
-            videoId = queryParam(query, "v");
-        } else if (path.startsWith("/shorts/")) {
-            videoId = firstSegment(path.substring("/shorts/".length()));
-        } else if (path.startsWith("/embed/")) {
-            videoId = firstSegment(path.substring("/embed/".length()));
-        } else if (path.startsWith("/live/")) {
-            videoId = firstSegment(path.substring("/live/".length()));
-        } else if (path.startsWith("/v/")) {
-            videoId = firstSegment(path.substring("/v/".length()));
-        }
-
+        String videoId = firstGroup(YT_FALLBACK_SHORT, s);
+        if (videoId == null) videoId = firstGroup(YT_FALLBACK_QUERY, s);
+        if (videoId == null) videoId = firstGroup(YT_FALLBACK_PATH, s);
+        if (videoId == null) videoId = firstGroup(YT_FALLBACK_USER, s);
         if (videoId == null || !VIDEO_ID.matcher(videoId).matches()) return null;
 
-        long startMs = parseTimestampMs(queryParam(query, "t"));
-        if (startMs <= 0L) startMs = parseTimestampMs(queryParam(query, "start"));
-        if (startMs <= 0L && fragment != null && !fragment.isEmpty()) {
-            String f = fragment;
-            if (f.startsWith("t=")) f = f.substring(2);
-            else if (f.startsWith("start=")) f = f.substring(6);
-            else {
-                String ft = queryParam(f, "t");
-                f = ft != null ? ft : "";
+        long startMs = 0L;
+        Matcher tm = YT_FALLBACK_TS.matcher(s);
+        while (tm.find()) {
+            long cand = parseTimestampMs(tm.group(1));
+            if (cand > 0L) {
+                startMs = cand;
+                break;
             }
-            startMs = parseTimestampMs(f);
         }
         return new ParsedLink(videoId, startMs);
+    }
+
+    private static String stripYouTubeSubdomains(String lowerHost) {
+        String h = lowerHost;
+        while (true) {
+            if (h.startsWith("www.")) h = h.substring(4);
+            else if (h.startsWith("m.")) h = h.substring(2);
+            else if (h.startsWith("mobile.")) h = h.substring(7);
+            else break;
+        }
+        return h;
+    }
+
+    private static String firstGroup(Pattern p, String input) {
+        Matcher m = p.matcher(input);
+        return m.find() ? m.group(1) : null;
     }
 
     static long parseTimestampMs(String raw) {
@@ -1536,7 +1692,12 @@ public final class YouTubePlayer {
         Log.i(TAG, "fallbackToJoey url=" + url);
         try {
             if (context != null && url != null) {
-                BYPASS_ONCE.put(url, System.currentTimeMillis() + BYPASS_TTL_MS);
+                long until = System.currentTimeMillis() + BYPASS_TTL_MS;
+                BYPASS_ONCE.put(url, until);
+                String vid = extractVideoId(url);
+                if (vid != null) {
+                    BYPASS_ONCE.put("yt:" + vid, until);
+                }
                 Class<?> router = Class.forName("fb.a");
                 Method open = router.getMethod("F",
                         Context.class, String.class, String.class, String.class, boolean.class, Boolean.class);

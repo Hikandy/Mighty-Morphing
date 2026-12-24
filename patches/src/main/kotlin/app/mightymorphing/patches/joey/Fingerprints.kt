@@ -1038,3 +1038,10 @@ object DownloadStartFingerprint : Fingerprint(
     returnType = "V",
     parameters = emptyList(),
 )
+
+object OpenYouTubeActivityFingerprint : Fingerprint(
+    definingClass = "Lfb/a;",
+    name = "I",
+    returnType = "V",
+    parameters = listOf("Landroid/content/Context;", "Ljava/lang/String;"),
+)
