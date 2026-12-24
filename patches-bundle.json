@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-24T17:21:30",
-  "description": "## 1.8.3\n\n### Fixes\n* **YouTube native player:** Uses a deterministic per-video synthetic URI (`https://morphe-yt.invalid/<videoId>.mp4`) instead of a sequence counter so Joey's built-in playback position cache (`Lab/i`) seamlessly syncs progress between inline feed autoplay and fullscreen `PhotoViewer` in both directions.",
-  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.3/patches-1.8.3.mpp",
+  "created_at": "2026-12-24T17:33:00",
+  "description": "## 1.8.4\n\n### Fixes\n* **YouTube native player:** Switches adaptive playback from unbounded progressive `MergingMediaSource` to ExoPlayer's native `DashMediaSource` (using an in-memory DASH MPD built from YouTube's `initRange`/`indexRange`/`approxDurationMs`). Fixes video freezing while audio continues after seeking/syncing between feed and fullscreen.\n* **YouTube native player:** Prefers MP4 AAC (`mp4a`) over WebM Opus in the 96–192 kbps range for better container matching and lower decode overhead.\n* **Battery & rate-limit efficiency:** Adds a 5-minute negative cache for unplayable/geo-blocked YouTube videos so scrolling does not repeatedly retry failed extractions.",
+  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.4/patches-1.8.4.mpp",
   "signature_download_url": "",
-  "version": "1.8.3"
+  "version": "1.8.4"
 }

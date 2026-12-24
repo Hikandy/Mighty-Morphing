@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import android.util.LruCache;
 import android.view.View;
@@ -20,6 +21,7 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
@@ -47,6 +49,7 @@ public final class YouTubePlayer {
     private static final String VISITOR_ENDPOINT = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false";
     private static final String SYNTHETIC_PREFIX = "https://morphe-yt.invalid/";
     private static final long STREAM_TTL_MS = 2L * 60 * 60 * 1000L;
+    private static final long FAIL_TTL_MS = 5L * 60_000L;
     private static final long VISITOR_TTL_MS = 30L * 60_000L;
     private static final long VR_BOT_COOLDOWN_MS = 10L * 60_000L;
     private static final long BYPASS_TTL_MS = 5_000L;
@@ -78,6 +81,7 @@ public final class YouTubePlayer {
 
     private static final LruCache<String, ResolvedStream> STREAM_CACHE = new LruCache<>(32);
     private static final LruCache<String, PlaybackEntry> PLAYBACK_ENTRIES = new LruCache<>(32);
+    private static final LruCache<String, Long> FAILED_CACHE = new LruCache<>(64);
     private static final Map<String, Long> BYPASS_ONCE = new ConcurrentHashMap<>();
     private static final WeakHashMap<Object, FeedPending> FEED_PENDING = new WeakHashMap<>();
 
@@ -114,12 +118,47 @@ public final class YouTubePlayer {
         final String userAgent;
         final long expiresAtMs;
         final long audioContentLength;
+        final long durationMs;
+        final String videoMime;
+        final String videoCodecs;
+        final int width;
+        final int fps;
+        final int videoBitrate;
+        final String videoItag;
+        final long videoInitStart;
+        final long videoInitEnd;
+        final long videoIndexStart;
+        final long videoIndexEnd;
+        final String audioMime;
+        final String audioCodecs;
+        final int audioBitrate;
+        final int audioSampleRate;
+        final String audioItag;
+        final long audioInitStart;
+        final long audioInitEnd;
+        final long audioIndexStart;
+        final long audioIndexEnd;
 
         ResolvedStream(String videoUrl, String audioUrl, boolean isHls, int height, String userAgent, long expiresAtMs) {
-            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, 0L);
+            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, 0L,
+                    0L, "", "", 0, 0, 0, "", 0L, 0L, 0L, 0L,
+                    "", "", 0, 0, "", 0L, 0L, 0L, 0L);
         }
 
         ResolvedStream(String videoUrl, String audioUrl, boolean isHls, int height, String userAgent, long expiresAtMs, long audioContentLength) {
+            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, audioContentLength,
+                    0L, "", "", 0, 0, 0, "", 0L, 0L, 0L, 0L,
+                    "", "", 0, 0, "", 0L, 0L, 0L, 0L);
+        }
+
+        ResolvedStream(
+                String videoUrl, String audioUrl, boolean isHls, int height, String userAgent,
+                long expiresAtMs, long audioContentLength, long durationMs,
+                String videoMime, String videoCodecs, int width, int fps, int videoBitrate, String videoItag,
+                long videoInitStart, long videoInitEnd, long videoIndexStart, long videoIndexEnd,
+                String audioMime, String audioCodecs, int audioBitrate, int audioSampleRate, String audioItag,
+                long audioInitStart, long audioInitEnd, long audioIndexStart, long audioIndexEnd
+        ) {
             this.videoUrl = videoUrl;
             this.audioUrl = audioUrl;
             this.isHls = isHls;
@@ -127,23 +166,105 @@ public final class YouTubePlayer {
             this.userAgent = userAgent;
             this.expiresAtMs = expiresAtMs;
             this.audioContentLength = audioContentLength;
+            this.durationMs = durationMs;
+            this.videoMime = videoMime != null ? videoMime : "";
+            this.videoCodecs = videoCodecs != null ? videoCodecs : "";
+            this.width = width;
+            this.fps = fps;
+            this.videoBitrate = videoBitrate;
+            this.videoItag = videoItag != null ? videoItag : "";
+            this.videoInitStart = videoInitStart;
+            this.videoInitEnd = videoInitEnd;
+            this.videoIndexStart = videoIndexStart;
+            this.videoIndexEnd = videoIndexEnd;
+            this.audioMime = audioMime != null ? audioMime : "";
+            this.audioCodecs = audioCodecs != null ? audioCodecs : "";
+            this.audioBitrate = audioBitrate;
+            this.audioSampleRate = audioSampleRate;
+            this.audioItag = audioItag != null ? audioItag : "";
+            this.audioInitStart = audioInitStart;
+            this.audioInitEnd = audioInitEnd;
+            this.audioIndexStart = audioIndexStart;
+            this.audioIndexEnd = audioIndexEnd;
+        }
+
+        boolean hasDashRanges() {
+            return !isHls
+                    && videoUrl != null && !videoUrl.isEmpty()
+                    && audioUrl != null && !audioUrl.isEmpty()
+                    && durationMs > 0L
+                    && videoInitEnd > 0L && videoIndexEnd > videoIndexStart
+                    && audioInitEnd > 0L && audioIndexEnd > audioIndexStart
+                    && !videoMime.isEmpty() && !audioMime.isEmpty();
         }
     }
 
-    private static final class PlaybackEntry {
+    static final class PlaybackEntry {
         final String videoUrl;
         final String audioUrl;
         final boolean isHls;
+        final int height;
         final String userAgent;
         final long startMs;
+        final long durationMs;
+        final String videoMime;
+        final String videoCodecs;
+        final int width;
+        final int fps;
+        final int videoBitrate;
+        final String videoItag;
+        final long videoInitStart;
+        final long videoInitEnd;
+        final long videoIndexStart;
+        final long videoIndexEnd;
+        final String audioMime;
+        final String audioCodecs;
+        final int audioBitrate;
+        final int audioSampleRate;
+        final String audioItag;
+        final long audioInitStart;
+        final long audioInitEnd;
+        final long audioIndexStart;
+        final long audioIndexEnd;
         volatile boolean seekApplied;
 
         PlaybackEntry(ResolvedStream stream, long startMs) {
             this.videoUrl = stream.videoUrl;
             this.audioUrl = stream.audioUrl;
             this.isHls = stream.isHls;
+            this.height = stream.height;
             this.userAgent = stream.userAgent;
             this.startMs = startMs;
+            this.durationMs = stream.durationMs;
+            this.videoMime = stream.videoMime;
+            this.videoCodecs = stream.videoCodecs;
+            this.width = stream.width;
+            this.fps = stream.fps;
+            this.videoBitrate = stream.videoBitrate;
+            this.videoItag = stream.videoItag;
+            this.videoInitStart = stream.videoInitStart;
+            this.videoInitEnd = stream.videoInitEnd;
+            this.videoIndexStart = stream.videoIndexStart;
+            this.videoIndexEnd = stream.videoIndexEnd;
+            this.audioMime = stream.audioMime;
+            this.audioCodecs = stream.audioCodecs;
+            this.audioBitrate = stream.audioBitrate;
+            this.audioSampleRate = stream.audioSampleRate;
+            this.audioItag = stream.audioItag;
+            this.audioInitStart = stream.audioInitStart;
+            this.audioInitEnd = stream.audioInitEnd;
+            this.audioIndexStart = stream.audioIndexStart;
+            this.audioIndexEnd = stream.audioIndexEnd;
+        }
+
+        boolean hasDashRanges() {
+            return !isHls
+                    && videoUrl != null && !videoUrl.isEmpty()
+                    && audioUrl != null && !audioUrl.isEmpty()
+                    && durationMs > 0L
+                    && videoInitEnd > 0L && videoIndexEnd > videoIndexStart
+                    && audioInitEnd > 0L && audioIndexEnd > audioIndexStart
+                    && !videoMime.isEmpty() && !audioMime.isEmpty();
         }
     }
 
@@ -341,18 +462,53 @@ public final class YouTubePlayer {
             Object dsFactory = createDataSourceFactory(entry.userAgent);
             Class<?> mediaItemCls = Class.forName("com.google.android.exoplayer2.MediaItem");
             Method fromUri = mediaItemCls.getMethod("e", Uri.class);
+            Class<?> dsFactoryIface = Class.forName("com.google.android.exoplayer2.upstream.DataSource$Factory");
 
             if (entry.isHls) {
                 Object mediaItem = fromUri.invoke(null, Uri.parse(entry.videoUrl));
                 Class<?> hlsFactoryCls = Class.forName("com.google.android.exoplayer2.source.hls.HlsMediaSource$Factory");
-                Class<?> dsFactoryIface = Class.forName("com.google.android.exoplayer2.upstream.DataSource$Factory");
                 Object hlsFactory = hlsFactoryCls.getConstructor(dsFactoryIface).newInstance(dsFactory);
                 Log.i(TAG, "buildMediaSource HlsMediaSource startMs=" + entry.startMs);
                 return hlsFactoryCls.getMethod("e", mediaItemCls).invoke(hlsFactory, mediaItem);
             }
 
+            if (entry.hasDashRanges()) {
+                try {
+                    String mpd = buildDashMpd(entry);
+                    String dataUri = "data:application/dash+xml;base64,"
+                            + Base64.encodeToString(mpd.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                    Class<?> chunkFactoryCls = Class.forName("com.google.android.exoplayer2.source.dash.DefaultDashChunkSource$Factory");
+                    Class<?> chunkFactoryIface = Class.forName("com.google.android.exoplayer2.source.dash.DashChunkSource$Factory");
+                    Object chunkFactory = chunkFactoryCls.getConstructor(dsFactoryIface).newInstance(dsFactory);
+
+                    Class<?> dataSchemeCls = Class.forName("com.google.android.exoplayer2.upstream.DataSchemeDataSource");
+                    Constructor<?> dataSchemeCtor = dataSchemeCls.getConstructor();
+                    Object manifestDsFactory = Proxy.newProxyInstance(
+                            dsFactoryIface.getClassLoader(),
+                            new Class<?>[]{dsFactoryIface},
+                            (proxy, method, args) -> {
+                                if ("a".equals(method.getName())) {
+                                    return dataSchemeCtor.newInstance();
+                                }
+                                if ("toString".equals(method.getName())) return "MorpheDashManifestDSF";
+                                if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                                if ("equals".equals(method.getName())) return proxy == (args != null && args.length > 0 ? args[0] : null);
+                                return null;
+                            }
+                    );
+
+                    Class<?> dashFactoryCls = Class.forName("com.google.android.exoplayer2.source.dash.DashMediaSource$Factory");
+                    Object dashFactory = dashFactoryCls.getConstructor(chunkFactoryIface, dsFactoryIface)
+                            .newInstance(chunkFactory, manifestDsFactory);
+                    Object mediaItem = fromUri.invoke(null, Uri.parse(dataUri));
+                    Log.i(TAG, "buildMediaSource DashMediaSource startMs=" + entry.startMs + " h=" + entry.height + " a=" + entry.audioItag);
+                    return dashFactoryCls.getMethod("e", mediaItemCls).invoke(dashFactory, mediaItem);
+                } catch (Throwable t) {
+                    Log.w(TAG, "DashMediaSource failed, falling back to MergingMediaSource", t);
+                }
+            }
+
             Class<?> progFactoryCls = Class.forName("com.google.android.exoplayer2.source.ProgressiveMediaSource$Factory");
-            Class<?> dsFactoryIface = Class.forName("com.google.android.exoplayer2.upstream.DataSource$Factory");
             Object progFactory = progFactoryCls.getConstructor(dsFactoryIface).newInstance(dsFactory);
             Method createProgressive = progFactoryCls.getMethod("f", mediaItemCls);
 
@@ -501,9 +657,17 @@ public final class YouTubePlayer {
         if (cached != null && cached.expiresAtMs > now) {
             return cached;
         }
+        Long failedUntil = FAILED_CACHE.get(cacheKey);
+        if (failedUntil != null && failedUntil > now) {
+            Log.i(TAG, "skipping recently failed id=" + videoId);
+            return null;
+        }
         ResolvedStream fresh = extractStream(context, videoId, maxHeight);
         if (fresh != null) {
+            FAILED_CACHE.remove(cacheKey);
             STREAM_CACHE.put(cacheKey, fresh);
+        } else {
+            FAILED_CACHE.put(cacheKey, now + FAIL_TTL_MS);
         }
         return fresh;
     }
@@ -674,12 +838,27 @@ public final class YouTubePlayer {
         int capHeight = maxHeight > 0 ? maxHeight : 720;
         long expiresAt = System.currentTimeMillis() + STREAM_TTL_MS;
 
-        // Try adaptive video + audio first for HD hardware-decoded MergingMediaSource playback.
+        // Try adaptive video + audio first for HD hardware-decoded DashMediaSource playback.
         JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
         if (adaptive != null) {
             JSONObject bestVideo = pickBestVideo(adaptive, capHeight);
             JSONObject bestAudio = pickBestAudio(adaptive);
             if (bestVideo != null && bestAudio != null) {
+                long durationMs = bestVideo.optLong("approxDurationMs", 0L);
+                if (durationMs <= 0L) durationMs = bestAudio.optLong("approxDurationMs", 0L);
+                if (durationMs <= 0L) {
+                    JSONObject details = response.optJSONObject("videoDetails");
+                    if (details != null) {
+                        long secs = details.optLong("lengthSeconds", 0L);
+                        if (secs > 0L) durationMs = secs * 1000L;
+                    }
+                }
+                JSONObject vInit = bestVideo.optJSONObject("initRange");
+                JSONObject vIdx = bestVideo.optJSONObject("indexRange");
+                JSONObject aInit = bestAudio.optJSONObject("initRange");
+                JSONObject aIdx = bestAudio.optJSONObject("indexRange");
+                String vRawMime = bestVideo.optString("mimeType", "");
+                String aRawMime = bestAudio.optString("mimeType", "");
                 return new ResolvedStream(
                         bestVideo.optString("url"),
                         bestAudio.optString("url"),
@@ -687,7 +866,27 @@ public final class YouTubePlayer {
                         bestVideo.optInt("height"),
                         userAgent,
                         expiresAt,
-                        bestAudio.optLong("contentLength", 0L)
+                        bestAudio.optLong("contentLength", 0L),
+                        durationMs,
+                        baseMime(vRawMime),
+                        extractCodecs(vRawMime),
+                        bestVideo.optInt("width", 0),
+                        bestVideo.optInt("fps", 30),
+                        bestVideo.optInt("bitrate", 0),
+                        String.valueOf(bestVideo.optInt("itag", 0)),
+                        vInit != null ? vInit.optLong("start", 0L) : 0L,
+                        vInit != null ? vInit.optLong("end", 0L) : 0L,
+                        vIdx != null ? vIdx.optLong("start", 0L) : 0L,
+                        vIdx != null ? vIdx.optLong("end", 0L) : 0L,
+                        baseMime(aRawMime),
+                        extractCodecs(aRawMime),
+                        bestAudio.optInt("bitrate", 0),
+                        bestAudio.optInt("audioSampleRate", 44100),
+                        String.valueOf(bestAudio.optInt("itag", 0)),
+                        aInit != null ? aInit.optLong("start", 0L) : 0L,
+                        aInit != null ? aInit.optLong("end", 0L) : 0L,
+                        aIdx != null ? aIdx.optLong("start", 0L) : 0L,
+                        aIdx != null ? aIdx.optLong("end", 0L) : 0L
                 );
             }
         }
@@ -808,6 +1007,11 @@ public final class YouTubePlayer {
         boolean bIdeal = bbr > 0 && bbr <= 192_000;
         if (aIdeal != bIdeal) return aIdeal ? 1 : -1;
         if (aIdeal) {
+            if (abr >= 96_000 && bbr >= 96_000) {
+                int ac = audioCodecRank(a.optString("mimeType", ""));
+                int bc = audioCodecRank(b.optString("mimeType", ""));
+                if (ac != bc) return Integer.compare(ac, bc);
+            }
             if (abr != bbr) return Integer.compare(abr, bbr);
         } else {
             if (abr != bbr) return Integer.compare(bbr, abr);
@@ -824,12 +1028,91 @@ public final class YouTubePlayer {
         return 0;
     }
 
+    private static String baseMime(String mimeType) {
+        if (mimeType == null) return "";
+        int semi = mimeType.indexOf(';');
+        return (semi >= 0 ? mimeType.substring(0, semi) : mimeType).trim();
+    }
+
+    private static String extractCodecs(String mimeType) {
+        if (mimeType == null) return "";
+        int idx = mimeType.indexOf("codecs=\"");
+        if (idx < 0) return "";
+        int start = idx + 8;
+        int end = mimeType.indexOf('"', start);
+        return end > start ? mimeType.substring(start, end) : "";
+    }
+
+    private static String xmlEscape(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(raw.length() + 16);
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            switch (c) {
+                case '&': sb.append("&amp;"); break;
+                case '<': sb.append("&lt;"); break;
+                case '>': sb.append("&gt;"); break;
+                case '"': sb.append("&quot;"); break;
+                default: sb.append(c); break;
+            }
+        }
+        return sb.toString();
+    }
+
+    static String buildDashMpd(PlaybackEntry e) {
+        String dur = String.format(Locale.US, "PT%.3fS", e.durationMs / 1000.0);
+        int vw = e.width > 0 ? e.width : Math.round(e.height * 16f / 9f);
+        int vfps = e.fps > 0 ? e.fps : 30;
+        int vbw = e.videoBitrate > 0 ? e.videoBitrate : 1_000_000;
+        int abw = e.audioBitrate > 0 ? e.audioBitrate : 128_000;
+        int asr = e.audioSampleRate > 0 ? e.audioSampleRate : 44100;
+        StringBuilder sb = new StringBuilder(1024);
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+                .append("<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\"")
+                .append(" mediaPresentationDuration=\"").append(dur).append('"')
+                .append(" minBufferTime=\"PT1.5S\"")
+                .append(" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\">")
+                .append("<Period id=\"0\" start=\"PT0S\">")
+                .append("<AdaptationSet id=\"0\" contentType=\"video\" mimeType=\"").append(xmlEscape(e.videoMime))
+                .append("\" subsegmentAlignment=\"true\">")
+                .append("<Representation id=\"").append(xmlEscape(e.videoItag))
+                .append("\" codecs=\"").append(xmlEscape(e.videoCodecs))
+                .append("\" bandwidth=\"").append(vbw)
+                .append("\" width=\"").append(vw)
+                .append("\" height=\"").append(e.height)
+                .append("\" frameRate=\"").append(vfps).append("\">")
+                .append("<BaseURL>").append(xmlEscape(e.videoUrl)).append("</BaseURL>")
+                .append("<SegmentBase indexRange=\"").append(e.videoIndexStart).append('-').append(e.videoIndexEnd).append("\">")
+                .append("<Initialization range=\"").append(e.videoInitStart).append('-').append(e.videoInitEnd).append("\"/>")
+                .append("</SegmentBase>")
+                .append("</Representation></AdaptationSet>")
+                .append("<AdaptationSet id=\"1\" contentType=\"audio\" mimeType=\"").append(xmlEscape(e.audioMime))
+                .append("\" subsegmentAlignment=\"true\">")
+                .append("<Representation id=\"").append(xmlEscape(e.audioItag))
+                .append("\" codecs=\"").append(xmlEscape(e.audioCodecs))
+                .append("\" bandwidth=\"").append(abw)
+                .append("\" audioSamplingRate=\"").append(asr).append("\">")
+                .append("<BaseURL>").append(xmlEscape(e.audioUrl)).append("</BaseURL>")
+                .append("<SegmentBase indexRange=\"").append(e.audioIndexStart).append('-').append(e.audioIndexEnd).append("\">")
+                .append("<Initialization range=\"").append(e.audioInitStart).append('-').append(e.audioInitEnd).append("\"/>")
+                .append("</SegmentBase>")
+                .append("</Representation></AdaptationSet>")
+                .append("</Period></MPD>");
+        return sb.toString();
+    }
+
     private static ResolvedStream withPot(ResolvedStream stream, String pot) {
         if (stream == null || pot == null || pot.isEmpty()) return stream;
         String video = appendPot(stream.videoUrl, pot);
         String audio = stream.audioUrl == null ? null : appendPot(stream.audioUrl, pot);
-        return new ResolvedStream(video, audio, stream.isHls, stream.height, stream.userAgent,
-                stream.expiresAtMs, stream.audioContentLength);
+        return new ResolvedStream(
+                video, audio, stream.isHls, stream.height, stream.userAgent,
+                stream.expiresAtMs, stream.audioContentLength, stream.durationMs,
+                stream.videoMime, stream.videoCodecs, stream.width, stream.fps, stream.videoBitrate, stream.videoItag,
+                stream.videoInitStart, stream.videoInitEnd, stream.videoIndexStart, stream.videoIndexEnd,
+                stream.audioMime, stream.audioCodecs, stream.audioBitrate, stream.audioSampleRate, stream.audioItag,
+                stream.audioInitStart, stream.audioInitEnd, stream.audioIndexStart, stream.audioIndexEnd
+        );
     }
 
     private static String appendPot(String url, String pot) {
