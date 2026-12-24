@@ -35,7 +35,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 /**
@@ -60,8 +59,8 @@ public final class Undelete {
     private static final int BUSY = 6;
 
     private static final Map<String, Entry> ENTRIES = new HashMap<>();
-    /** Every tap runs at once; one slow answer never holds up another. */
-    private static final ExecutorService NET = Executors.newCachedThreadPool();
+    /** Bounded idle-reaping pool; core threads exit after 30s of inactivity. */
+    private static final ExecutorService NET = CommentMedia.idlePool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     /** Text views showing a restore button, so a result can find the item wherever it is now. */
     private static final Map<TextView, Boolean> SHOWN = new WeakHashMap<>();

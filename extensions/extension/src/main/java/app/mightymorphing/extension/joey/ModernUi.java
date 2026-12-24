@@ -99,9 +99,11 @@ public final class ModernUi {
     private static final WeakHashMap<View, Integer> RAIL_INSET = new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> RAIL_PAD = new WeakHashMap<>();
     private static final WeakHashMap<View, String> RAIL_SIG = new WeakHashMap<>();
-    private static final WeakHashMap<View, Boolean> BANNER_WATCH = new WeakHashMap<>();
+    private static final WeakHashMap<View, BannerWatcher> BANNER_WATCH = new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> BANNER_SIG = new WeakHashMap<>();
     private static final android.graphics.Rect BANNER_VIS_RECT = new android.graphics.Rect();
+    private static Method sAppbarScrollRange;
+    private static boolean sAppbarScrollRangeChecked;
     private static final WeakHashMap<View, Integer> TEXT_MIN_LINES = new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> ICON_MARGIN = new WeakHashMap<>();
     private static final WeakHashMap<View, Integer> NAME_MARGIN = new WeakHashMap<>();
@@ -1961,8 +1963,9 @@ public final class ModernUi {
         ArrayList<View> banners = new ArrayList<>();
         collectBanners(root, bannerId, banners);
         for (View banner : banners) {
-            enforceBanner(banner);
-            watchBanner(banner);
+            BannerWatcher watcher = watchBanner(banner);
+            watcher.arm(true);
+            enforceBanner(banner, watcher);
         }
     }
 
@@ -1973,36 +1976,359 @@ public final class ModernUi {
         for (int i = 0; i < group.getChildCount(); i++) collectBanners(group.getChildAt(i), bannerId, out);
     }
 
-    /** Joey loads the subreddit image after the header binds, so the watch has to stay on the view. */
-    private static void watchBanner(View banner) {
-        if (BANNER_WATCH.containsKey(banner)) return;
-        BANNER_WATCH.put(banner, Boolean.TRUE);
-        ViewTreeObserver.OnPreDrawListener predraw = new ViewTreeObserver.OnPreDrawListener() {
-            @Override
-            public boolean onPreDraw() {
-                enforceBanner(banner);
+    /**
+     * Watches a subreddit banner for async image loads and header changes, then disarms its
+     * OnPreDrawListener once settled or scrolled off-screen. Re-arms automatically on layout,
+     * text, attach, or AppBarLayout scroll changes so scrolling the feed runs zero per-frame work.
+     */
+    private static final class BannerWatcher {
+        private static final int SETTLE_FRAMES = 3;
+        private static final long NO_ART_TIMEOUT_MS = 5000L;
+
+        final View banner;
+        final ViewTreeObserver.OnPreDrawListener predraw;
+        final View.OnLayoutChangeListener layoutListener;
+        final android.text.TextWatcher textWatcher;
+        ViewTreeObserver observer;
+        View listenedContainer;
+        View listenedAppbar;
+        TextView listenedHeadline;
+        TextView listenedDesc;
+        HeaderViews views;
+        boolean armed;
+        boolean dirty = true;
+        boolean initialized;
+        boolean appbarListening;
+        boolean appbarCollapsed;
+        boolean hasBitmap;
+        boolean hidden;
+        int stableFrames;
+        long armedAt;
+        int targetHeight;
+        int targetVis;
+        int bannerW;
+        int bannerH;
+        int containerW;
+        int bannerLeft;
+        int bannerTop;
+        int toolbarTop;
+        int hsvTop;
+        int statusHeight;
+        int lastCardHeight;
+        int lastChipCount;
+        int lastChipState;
+        android.graphics.drawable.Drawable lastDrawable;
+        CharSequence lastHeadline;
+        CharSequence lastDesc;
+        Palette lastPalette;
+
+        BannerWatcher(View banner) {
+            this.banner = banner;
+            this.predraw = () -> {
+                onPreDraw();
+                return true;
+            };
+            this.layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+                if (l != ol || t != ot || r != or || b != ob) {
+                    arm(true);
+                }
+            };
+            this.textWatcher = new android.text.TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                }
+
+                @Override
+                public void afterTextChanged(android.text.Editable s) {
+                    arm(true);
+                }
+            };
+        }
+
+        void arm(boolean markDirty) {
+            if (markDirty) dirty = true;
+            stableFrames = 0;
+            armedAt = android.os.SystemClock.uptimeMillis();
+            if (!armed && !appbarCollapsed && banner.isAttachedToWindow()) {
+                ViewTreeObserver vto = banner.getViewTreeObserver();
+                if (vto != null && vto.isAlive()) {
+                    vto.addOnPreDrawListener(predraw);
+                    observer = vto;
+                    armed = true;
+                }
+            }
+        }
+
+        void disarm() {
+            if (!armed) return;
+            armed = false;
+            if (observer != null && observer.isAlive()) {
+                observer.removeOnPreDrawListener(predraw);
+            }
+            ViewTreeObserver current = banner.getViewTreeObserver();
+            if (current != null && current.isAlive() && current != observer) {
+                current.removeOnPreDrawListener(predraw);
+            }
+            observer = null;
+        }
+
+        void wireDependencies(View container, View collapsing, HeaderViews headerViews) {
+            this.views = headerViews;
+            if (container != null && container != listenedContainer) {
+                if (listenedContainer != null) listenedContainer.removeOnLayoutChangeListener(layoutListener);
+                container.addOnLayoutChangeListener(layoutListener);
+                listenedContainer = container;
+            }
+            if (headerViews != null) {
+                if (headerViews.headline != null && headerViews.headline != listenedHeadline) {
+                    if (listenedHeadline != null) listenedHeadline.removeTextChangedListener(textWatcher);
+                    headerViews.headline.addTextChangedListener(textWatcher);
+                    listenedHeadline = headerViews.headline;
+                }
+                if (headerViews.desc != null && headerViews.desc != listenedDesc) {
+                    if (listenedDesc != null) listenedDesc.removeTextChangedListener(textWatcher);
+                    headerViews.desc.addTextChangedListener(textWatcher);
+                    listenedDesc = headerViews.desc;
+                }
+            }
+            View appbar = collapsing != null && collapsing.getParent() instanceof View
+                    ? (View) collapsing.getParent() : null;
+            if (appbar != null && appbar != listenedAppbar) {
+                listenedAppbar = appbar;
+                attachAppbarListener(appbar);
+            }
+        }
+
+        private void attachAppbarListener(View appbar) {
+            try {
+                ClassLoader loader = appbar.getClass().getClassLoader();
+                Class<?> type = Class.forName(
+                        "com.google.android.material.appbar.AppBarLayout$OnOffsetChangedListener", false, loader);
+                Object listener = java.lang.reflect.Proxy.newProxyInstance(
+                        loader,
+                        new Class<?>[]{type},
+                        (proxy, method, args) -> {
+                            String name = method.getName();
+                            if ("onOffsetChanged".equals(name) && args != null && args.length >= 2
+                                    && args[0] instanceof View && args[1] instanceof Integer) {
+                                int offset = (Integer) args[1];
+                                int range = appbarScrollRange((View) args[0]);
+                                boolean collapsed = range > 0 && offset <= -range;
+                                boolean wasCollapsed = appbarCollapsed;
+                                appbarCollapsed = collapsed;
+                                if (collapsed) {
+                                    disarm();
+                                } else {
+                                    arm(wasCollapsed);
+                                }
+                            } else if ("hashCode".equals(name)) {
+                                return System.identityHashCode(proxy);
+                            } else if ("equals".equals(name)) {
+                                return proxy == (args == null || args.length == 0 ? null : args[0]);
+                            } else if ("toString".equals(name)) {
+                                return "MorpheBannerWatch";
+                            }
+                            return null;
+                        });
+                appbar.getClass().getMethod("addOnOffsetChangedListener", type).invoke(appbar, listener);
+                appbarListening = true;
+            } catch (Throwable ignored) {
+            }
+        }
+
+        void onPreDraw() {
+            if (!banner.isAttachedToWindow() || banner.getLayoutParams() == null) {
+                disarm();
+                return;
+            }
+            Context context = banner.getContext();
+            if (context == null || !isModernUiEnabled(context)) {
+                disarm();
+                return;
+            }
+            if (appbarCollapsed) {
+                disarm();
+                return;
+            }
+            if (!dirty && initialized && fastSettled()) {
+                return;
+            }
+            enforceBanner(banner, this);
+        }
+
+        /**
+         * O(1) check when layout/text have not changed. Skips getGlobalVisibleRect, resource
+         * queries, and full signature hashing while waiting for async image loads, then disarms.
+         */
+        private boolean fastSettled() {
+            View container = views != null ? views.container : null;
+            if (container == null || banner.getParent() != container) return false;
+            ViewGroup.LayoutParams lp = banner.getLayoutParams();
+            if (lp == null || lp.height != targetHeight || banner.getMinimumHeight() != targetHeight) return false;
+            if (banner.getVisibility() != targetVis || container.getVisibility() != View.VISIBLE) return false;
+            if (container.getPaddingTop() != statusHeight) return false;
+            if (banner.getWidth() != bannerW || banner.getHeight() != bannerH || container.getWidth() != containerW) {
+                return false;
+            }
+            if (lastPalette != sPalette) return false;
+            android.graphics.drawable.Drawable currentDrawable = null;
+            if (banner instanceof ImageView) {
+                ImageView iv = (ImageView) banner;
+                if (iv.getAdjustViewBounds()) return false;
+                currentDrawable = iv.getDrawable();
+                if (currentDrawable != lastDrawable) return false;
+                if (!hidden && (iv.getColorFilter() != null || iv.getImageAlpha() == 0)) return false;
+            }
+            if (!hidden && (banner.getBackground() != null || banner.willNotDraw())) return false;
+            CharSequence headline = views.headline == null ? null : views.headline.getText();
+            CharSequence desc = views.desc == null ? null : views.desc.getText();
+            if (headline != lastHeadline || desc != lastDesc) return false;
+            View card = views.card(container);
+            int cardHeight = card == null ? -1 : card.getHeight();
+            if (cardHeight != lastCardHeight) return false;
+            if (views.chips instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) views.chips;
+                int count = group.getChildCount();
+                if (count != lastChipCount || quickChipState(group) != lastChipState) return false;
+            } else if (lastChipCount != 0) {
+                return false;
+            }
+            boolean moved = false;
+            int left = banner.getLeft();
+            int top = banner.getTop();
+            if (left != bannerLeft || top != bannerTop) {
+                followWash(views, banner);
+                bannerLeft = left;
+                bannerTop = top;
+                moved = true;
+            }
+            if (views.collapsing != null && views.home && views.toolbar != null) {
+                int tTop = views.toolbar.getTop();
+                int hTop = views.hsv == null ? 0 : views.hsv.getTop();
+                if (tTop != toolbarTop || hTop != hsvTop) {
+                    followToolbar(views);
+                    toolbarTop = tTop;
+                    hsvTop = hTop;
+                    moved = true;
+                }
+            }
+            if (moved) {
+                stableFrames = 0;
                 return true;
             }
-        };
+            boolean artSettled = hidden
+                    || !(banner instanceof ImageView)
+                    || (hasBitmap && !(currentDrawable instanceof android.graphics.drawable.TransitionDrawable));
+            if (artSettled) {
+                if (++stableFrames >= SETTLE_FRAMES) disarm();
+            } else if (android.os.SystemClock.uptimeMillis() - armedAt >= NO_ART_TIMEOUT_MS) {
+                disarm();
+            }
+            return true;
+        }
+
+        void snapshot(View container, HeaderViews headerViews, boolean isHidden, int height) {
+            this.views = headerViews;
+            this.hidden = isHidden;
+            this.targetHeight = height;
+            this.targetVis = isHidden ? View.INVISIBLE : View.VISIBLE;
+            this.bannerW = banner.getWidth();
+            this.bannerH = banner.getHeight();
+            this.containerW = container.getWidth();
+            this.bannerLeft = banner.getLeft();
+            this.bannerTop = banner.getTop();
+            this.toolbarTop = headerViews.toolbar == null ? 0 : headerViews.toolbar.getTop();
+            this.hsvTop = headerViews.hsv == null ? 0 : headerViews.hsv.getTop();
+            this.statusHeight = headerViews.statusHeight;
+            this.lastPalette = sPalette;
+            if (banner instanceof ImageView) {
+                android.graphics.drawable.Drawable d = ((ImageView) banner).getDrawable();
+                this.lastDrawable = d;
+                this.hasBitmap = bitmapOf(d) != null;
+            } else {
+                this.lastDrawable = null;
+                this.hasBitmap = true;
+            }
+            this.lastHeadline = headerViews.headline == null ? null : headerViews.headline.getText();
+            this.lastDesc = headerViews.desc == null ? null : headerViews.desc.getText();
+            View card = headerViews.card(container);
+            this.lastCardHeight = card == null ? -1 : card.getHeight();
+            if (headerViews.chips instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) headerViews.chips;
+                this.lastChipCount = group.getChildCount();
+                this.lastChipState = quickChipState(group);
+            } else {
+                this.lastChipCount = 0;
+                this.lastChipState = 0;
+            }
+            this.dirty = false;
+            this.initialized = true;
+            this.stableFrames = 0;
+        }
+    }
+
+    private static int quickChipState(ViewGroup group) {
+        int hash = 1;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            hash = 31 * hash + child.getVisibility();
+            if (child instanceof TextView) {
+                hash = 31 * hash + System.identityHashCode(((TextView) child).getText());
+            }
+        }
+        return hash;
+    }
+
+    private static int appbarScrollRange(View appbar) {
+        try {
+            if (!sAppbarScrollRangeChecked) {
+                sAppbarScrollRangeChecked = true;
+                sAppbarScrollRange = appbar.getClass().getMethod("getTotalScrollRange");
+            }
+            if (sAppbarScrollRange != null) {
+                Object value = sAppbarScrollRange.invoke(appbar);
+                if (value instanceof Integer) return (Integer) value;
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    /** Joey loads the subreddit image after the header binds, so the watch stays armed until settled. */
+    private static BannerWatcher watchBanner(View banner) {
+        BannerWatcher existing = BANNER_WATCH.get(banner);
+        if (existing != null) return existing;
+        BannerWatcher watcher = new BannerWatcher(banner);
+        BANNER_WATCH.put(banner, watcher);
+        banner.addOnLayoutChangeListener(watcher.layoutListener);
         banner.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
-                v.getViewTreeObserver().addOnPreDrawListener(predraw);
-                enforceBanner(v);
+                watcher.appbarCollapsed = false;
+                watcher.arm(true);
+                enforceBanner(v, watcher);
             }
 
             @Override
             public void onViewDetachedFromWindow(View v) {
-                ViewTreeObserver observer = v.getViewTreeObserver();
-                if (observer.isAlive()) observer.removeOnPreDrawListener(predraw);
+                watcher.disarm();
             }
         });
         if (banner.isAttachedToWindow()) {
-            banner.getViewTreeObserver().addOnPreDrawListener(predraw);
+            watcher.arm(true);
         }
+        return watcher;
     }
 
     private static void enforceBanner(View banner) {
+        enforceBanner(banner, BANNER_WATCH.get(banner));
+    }
+
+    private static void enforceBanner(View banner, BannerWatcher watcher) {
         if (banner.getLayoutParams() == null) return;
         Context context = banner.getContext();
         if (context == null || !isModernUiEnabled(context)) return;
@@ -2010,9 +2336,14 @@ public final class ModernUi {
         if (container == null) return;
         View collapsing = container.getParent() instanceof View ? (View) container.getParent() : null;
         Integer applied = BANNER_SIG.get(banner);
-        if (applied != null) {
+        if (applied != null && (watcher == null || !watcher.appbarListening)) {
             View check = collapsing != null ? collapsing : container;
-            if (!check.isShown() || !check.getGlobalVisibleRect(BANNER_VIS_RECT)) return;
+            if (!check.isShown() || !check.getGlobalVisibleRect(BANNER_VIS_RECT)) {
+                if (watcher != null && !watcher.dirty && ++watcher.stableFrames >= BannerWatcher.SETTLE_FRAMES) {
+                    watcher.disarm();
+                }
+                return;
+            }
         }
         int scale = bannerScale(context);
         boolean hidden = scale <= 0;
@@ -2034,6 +2365,7 @@ public final class ModernUi {
         }
         if (container.getVisibility() != View.VISIBLE) container.setVisibility(View.VISIBLE);
         HeaderViews views = headerViews(banner, container);
+        if (watcher != null) watcher.wireDependencies(container, collapsing, views);
         int orient = banner.getResources().getConfiguration().orientation;
         if (views.statusHeight < 0 || views.statusOrientation != orient) {
             Activity host = activityOf(context);
@@ -2050,9 +2382,10 @@ public final class ModernUi {
         if (applied != null && applied == signature) {
             // Joey can put the picture colour back over the blur between frames.
             clearPictureTint(banner);
-            if (banner.getBackground() != null) banner.setBackground(null);
+            if (!hidden && banner.getBackground() != null) banner.setBackground(null);
             followWash(views, banner);
             if (views.collapsing != null && views.home) followToolbar(views);
+            if (watcher != null) watcher.snapshot(container, views, hidden, height);
             return;
         }
         BANNER_SIG.put(banner, signature);
@@ -2082,6 +2415,7 @@ public final class ModernUi {
             clearTabIndicator(activity);
             seatRail(activity);
         }
+        if (watcher != null) watcher.snapshot(container, views, hidden, height);
     }
 
     /** Picture, title and size. Position is left out so a scroll does not restyle the header. */

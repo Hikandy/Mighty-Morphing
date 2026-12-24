@@ -56,10 +56,16 @@ public final class AlbumChrome {
     private AlbumChrome() {
     }
 
+    private static final long ITEM_RETRY_MS = 500L;
+    private static final int MAX_ITEM_TRIES = 10;
+    private static final long PAGER_POLL_MS = 200L;
+
     private static final class State {
         final Activity activity;
         View pager;
         View toolbar;
+        View toolbarParent;
+        View appbar;
         Method current;
         Method jump;
         FrameLayout root;
@@ -76,7 +82,29 @@ public final class AlbumChrome {
         boolean expanded;
         int index = -1;
         long openedAt;
+        boolean openGraceDone;
         String key;
+        boolean keyChecked;
+        int keyTries;
+        boolean itemsReady;
+        int itemTries;
+        long lastItemTry;
+        boolean listeningPager;
+        boolean pageDirty = true;
+        long lastPageCheck;
+        int lastPagerVis = -1;
+        int lastScrollX = Integer.MIN_VALUE;
+        int lastScrollY = Integer.MIN_VALUE;
+        boolean toolbarChecked;
+        int lastToolbarVis = -1;
+        float lastToolbarAlpha = -1f;
+        int lastToolbarTop = Integer.MIN_VALUE;
+        float lastToolbarTy = Float.NaN;
+        int lastParentTop = Integer.MIN_VALUE;
+        float lastParentTy = Float.NaN;
+        int lastAppbarVis = -1;
+        int lastAppbarTop = Integer.MIN_VALUE;
+        float lastAppbarTy = Float.NaN;
         int restore = -1;
         int tries;
         int gap = -1;
@@ -156,45 +184,140 @@ public final class AlbumChrome {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
+    private static boolean toolbarUnchanged(State s) {
+        if (!s.toolbarChecked) return false;
+        View toolbar = s.toolbar;
+        if (toolbar == null) return true;
+        if (!toolbar.isAttachedToWindow()) return false;
+        if (toolbar.getVisibility() != s.lastToolbarVis
+                || toolbar.getAlpha() != s.lastToolbarAlpha
+                || toolbar.getTop() != s.lastToolbarTop
+                || toolbar.getTranslationY() != s.lastToolbarTy) {
+            return false;
+        }
+        View parent = s.toolbarParent;
+        if (parent != null) {
+            if (toolbar.getParent() != parent) return false;
+            if (parent.getTop() != s.lastParentTop || parent.getTranslationY() != s.lastParentTy) {
+                return false;
+            }
+        }
+        View appbar = s.appbar;
+        if (appbar != null) {
+            if (!appbar.isAttachedToWindow()) return false;
+            if (appbar.getVisibility() != s.lastAppbarVis
+                    || appbar.getTop() != s.lastAppbarTop
+                    || appbar.getTranslationY() != s.lastAppbarTy) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void snapshotToolbar(State s) {
+        s.toolbarChecked = true;
+        View toolbar = s.toolbar;
+        if (toolbar == null) return;
+        s.lastToolbarVis = toolbar.getVisibility();
+        s.lastToolbarAlpha = toolbar.getAlpha();
+        s.lastToolbarTop = toolbar.getTop();
+        s.lastToolbarTy = toolbar.getTranslationY();
+        View parent = toolbar.getParent() instanceof View ? (View) toolbar.getParent() : null;
+        s.toolbarParent = parent;
+        if (parent != null) {
+            s.lastParentTop = parent.getTop();
+            s.lastParentTy = parent.getTranslationY();
+        }
+        View appbar = s.appbar;
+        if (appbar != null) {
+            s.lastAppbarVis = appbar.getVisibility();
+            s.lastAppbarTop = appbar.getTop();
+            s.lastAppbarTy = appbar.getTranslationY();
+        }
+    }
+
     private static void update(State s) throws Exception {
         if (s.activity.isFinishing()) return;
         if (s.root == null && !build(s)) return;
-        if (s.pager.getVisibility() != View.VISIBLE) {
+        int pagerVis = s.pager.getVisibility();
+        if (pagerVis != View.VISIBLE) {
             if (s.root.getVisibility() != View.GONE) s.root.setVisibility(View.GONE);
+            s.lastPagerVis = pagerVis;
             return;
         }
+        int scrollX = s.pager.getScrollX();
+        int scrollY = s.pager.getScrollY();
+        boolean scrolled = scrollX != s.lastScrollX || scrollY != s.lastScrollY;
+        boolean pagerCheckNeeded = s.dirty || s.pageDirty || scrolled || s.restore != 0 || s.index < 0
+                || (!s.listeningPager && android.os.SystemClock.uptimeMillis() - s.lastPageCheck >= PAGER_POLL_MS);
+        boolean toolbarChanged = !s.openGraceDone || s.dirty || !toolbarUnchanged(s);
+
+        // Per-frame O(1) fast path when settled: skips reflection, findViewById, and getGlobalVisibleRect.
+        if (!s.dirty && s.lastPagerVis == View.VISIBLE && s.root.getVisibility() != View.GONE
+                && s.itemsReady && s.keyChecked && !pagerCheckNeeded && !toolbarChanged) {
+            return;
+        }
+
+        s.lastPagerVis = View.VISIBLE;
         // Joey keeps the pager hidden while an album loads. Once it shows, the layer comes back
         // in the state it should be in, instead of waiting for the next tap.
         if (s.root.getVisibility() == View.GONE) {
             s.root.setVisibility(s.shown ? View.VISIBLE : View.INVISIBLE);
             s.root.setAlpha(s.shown ? 1f : 0f);
         }
-        if (s.thumbs == null) loadItems(s);
+        if (s.thumbs == null && (!s.itemsReady || s.dirty)) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (s.dirty || s.itemTries == 0 || now - s.lastItemTry >= ITEM_RETRY_MS) {
+                s.lastItemTry = now;
+                s.itemTries++;
+                loadItems(s);
+                if (s.thumbs == null && s.itemTries >= MAX_ITEM_TRIES) s.itemsReady = true;
+            }
+        }
         int count = s.thumbs == null ? 0 : s.thumbs.size();
         if (count > 1 && s.strip.getChildCount() != count) fillStrip(s);
+        if (s.thumbs != null && (count <= 1 || s.strip.getChildCount() == count)) s.itemsReady = true;
 
-        if (s.key == null) s.key = albumKey(s.activity);
-        int index = (Integer) s.current.invoke(s.pager);
-        if (s.restore < 0 && count > 0) {
-            Integer saved = s.key == null ? null : PLACES.get(s.key);
-            s.restore = saved != null && saved > 0 && saved < count ? saved : 0;
+        if (s.key == null && (!s.keyChecked || s.dirty)) {
+            s.key = albumKey(s.activity);
+            s.keyTries++;
+            if (s.key != null || s.keyTries >= 5) s.keyChecked = true;
         }
-        // Reopening an album goes back to the picture it was left on. Joey may still be filling
-        // its pages, so the jump is tried for a few frames until it holds.
-        if (s.restore > 0 && index != s.restore && s.tries < 30) {
-            s.tries++;
-            s.jump.invoke(s.pager, s.restore, false);
-            index = (Integer) s.current.invoke(s.pager);
+        if (s.restore < 0) {
+            if (count > 0) {
+                Integer saved = s.key == null ? null : PLACES.get(s.key);
+                s.restore = saved != null && saved > 0 && saved < count ? saved : 0;
+            } else if (s.itemsReady) {
+                s.restore = 0;
+            }
         }
-        if (s.restore > 0 && (index == s.restore || s.tries >= 30)) s.restore = 0;
-        boolean moved = index != s.index;
-        if (moved && s.key != null && count > 0 && s.restore <= 0) {
-            if (index > 0) PLACES.put(s.key, index);
-            else PLACES.remove(s.key);
-        }
-        if (moved) {
-            s.index = index;
-            select(s);
+
+        boolean moved = false;
+        if (pagerCheckNeeded || s.restore > 0) {
+            s.pageDirty = false;
+            s.lastScrollX = scrollX;
+            s.lastScrollY = scrollY;
+            if (!s.listeningPager) s.lastPageCheck = android.os.SystemClock.uptimeMillis();
+            int index = (Integer) s.current.invoke(s.pager);
+            // Reopening an album goes back to the picture it was left on. Joey may still be filling
+            // its pages, so the jump is tried for a few frames until it holds.
+            if (s.restore > 0 && index != s.restore && s.tries < 30) {
+                s.tries++;
+                s.jump.invoke(s.pager, s.restore, false);
+                index = (Integer) s.current.invoke(s.pager);
+                s.lastScrollX = s.pager.getScrollX();
+                s.lastScrollY = s.pager.getScrollY();
+            }
+            if (s.restore > 0 && (index == s.restore || s.tries >= 30)) s.restore = 0;
+            moved = index != s.index;
+            if (moved && s.key != null && count > 0 && s.restore <= 0) {
+                if (index > 0) PLACES.put(s.key, index);
+                else PLACES.remove(s.key);
+            }
+            if (moved) {
+                s.index = index;
+                select(s);
+            }
         }
         if (s.dirty || moved) {
             s.dirty = false;
@@ -203,8 +326,11 @@ public final class AlbumChrome {
             setCaption(s, page);
             placeBottom(s, page);
             placeTop(s);
+            toolbarChanged = true;
         }
-        follow(s);
+        if (toolbarChanged) {
+            follow(s);
+        }
     }
 
     private static String albumKey(Activity activity) {
@@ -227,6 +353,7 @@ public final class AlbumChrome {
         s.pager = pager;
         s.current = pager.getClass().getMethod("getCurrentItem");
         s.jump = pager.getClass().getMethod("setCurrentItem", int.class, boolean.class);
+        attachPagerListener(s);
 
         ViewGroup frame = (ViewGroup) pager.getParent();
         FrameLayout root = new FrameLayout(context);
@@ -305,6 +432,37 @@ public final class AlbumChrome {
         s.scroller = scroller;
         s.strip = strip;
         return true;
+    }
+
+    private static void attachPagerListener(State s) {
+        try {
+            for (Method m : s.pager.getClass().getMethods()) {
+                if (!"addOnPageChangeListener".equals(m.getName())) continue;
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length != 1 || !params[0].isInterface()) continue;
+                Class<?> iface = params[0];
+                Object listener = java.lang.reflect.Proxy.newProxyInstance(
+                        iface.getClassLoader(),
+                        new Class<?>[]{iface},
+                        (proxy, method, args) -> {
+                            String name = method.getName();
+                            if ("onPageSelected".equals(name) || "onPageScrollStateChanged".equals(name)) {
+                                s.pageDirty = true;
+                            } else if ("hashCode".equals(name)) {
+                                return System.identityHashCode(proxy);
+                            } else if ("equals".equals(name)) {
+                                return proxy == (args == null || args.length == 0 ? null : args[0]);
+                            } else if ("toString".equals(name)) {
+                                return "MorpheAlbumPager";
+                            }
+                            return null;
+                        });
+                m.invoke(s.pager, listener);
+                s.listeningPager = true;
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Joey's thumbnail list for the grid, from the album it already loaded. */
@@ -386,6 +544,7 @@ public final class AlbumChrome {
             final int page = i;
             cell.setOnClickListener(v -> {
                 try {
+                    s.pageDirty = true;
                     s.jump.invoke(s.pager, page, true);
                 } catch (Throwable ignored) {
                 }
@@ -579,19 +738,26 @@ public final class AlbumChrome {
     private static void follow(State s) {
         View toolbar = s.toolbar;
         if (toolbar == null || !toolbar.isAttachedToWindow()) {
-            toolbar = find(s.activity.getWindow().getDecorView(), "toolbar");
+            View decor = s.activity.getWindow().getDecorView();
+            toolbar = find(decor, "toolbar");
             s.toolbar = toolbar;
+            s.appbar = find(decor, "appbar");
         }
         // Joey can apply its remembered hidden state again while the album is still loading.
         // For the first moments the album stays open with everything showing.
-        if (android.os.SystemClock.uptimeMillis() - s.openedAt < 1200 && toolbar != null
-                && (toolbar.getVisibility() != View.VISIBLE || toolbar.getAlpha() < 0.5f
-                || !toolbar.getGlobalVisibleRect(s.rect))) {
-            showOnOpen(s.activity);
-            if (toolbar.getAlpha() < 0.5f) toolbar.setAlpha(1f);
+        if (!s.openGraceDone) {
+            if (android.os.SystemClock.uptimeMillis() - s.openedAt >= 1200) {
+                s.openGraceDone = true;
+            } else if (toolbar != null
+                    && (toolbar.getVisibility() != View.VISIBLE || toolbar.getAlpha() < 0.5f
+                    || !toolbar.getGlobalVisibleRect(s.rect))) {
+                showOnOpen(s.activity);
+                if (toolbar.getAlpha() < 0.5f) toolbar.setAlpha(1f);
+            }
         }
         boolean shown = toolbar == null || toolbar.isShown() && toolbar.getAlpha() > 0.5f
                 && toolbar.getGlobalVisibleRect(s.rect);
+        snapshotToolbar(s);
         if (shown == s.shown) return;
         s.shown = shown;
         View root = s.root;
@@ -710,6 +876,7 @@ public final class AlbumChrome {
             });
             AdapterView.OnItemClickListener joeyClick = grid.getOnItemClickListener();
             grid.setOnItemClickListener((parent, view, position, rowId) -> {
+                if (s != null) s.pageDirty = true;
                 if (joeyClick != null) joeyClick.onItemClick(parent, view, position, rowId);
                 dialog.dismiss();
             });

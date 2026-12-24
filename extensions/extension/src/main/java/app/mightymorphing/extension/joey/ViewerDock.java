@@ -50,9 +50,13 @@ public final class ViewerDock {
     private static final Object MISSING = new Object();
     private static final int BARS = 0x4d4f0043;
 
+    private static final long PLAY_POLL_MS = 500L;
+
     /** The viewer's control rows, found again only after a layout pass, not on every frame. */
     private static final class Bars {
         boolean dirty = true;
+        int controlsId = -1;
+        Boolean isAlbum;
         final List<View> views = new ArrayList<>();
     }
 
@@ -104,8 +108,19 @@ public final class ViewerDock {
      */
     private static boolean adopt(Activity activity, Bars bars) {
         if (activity.isFinishing()) return true;
-        int id = resId(activity, "media_viewer_controls_container");
+        int id = bars.controlsId;
+        if (id < 0) {
+            id = resId(activity, "media_viewer_controls_container");
+            bars.controlsId = id;
+        }
         if (id == 0) return true;
+        boolean isAlbum;
+        if (bars.isAlbum != null) {
+            isAlbum = bars.isAlbum;
+        } else {
+            isAlbum = album(activity);
+            bars.isAlbum = isAlbum;
+        }
         // This runs before every frame, including every frame of a playing video. The search
         // through the whole window only runs again after a layout pass, when a page may be new.
         boolean layoutChanged = bars.dirty;
@@ -118,7 +133,7 @@ public final class ViewerDock {
         for (int i = 0; i < bars.views.size(); i++) {
             View actions = bars.views.get(i);
             if (!actions.isAttachedToWindow()) continue;
-            if (style(activity, actions, layoutChanged)) cancel = true;
+            if (style(activity, actions, layoutChanged, isAlbum)) cancel = true;
         }
         return !cancel;
     }
@@ -167,35 +182,41 @@ public final class ViewerDock {
     }
 
     /** Style one page. An album has several of these, and only one is on screen. */
-    private static boolean style(Activity activity, View actions, boolean layoutChanged) {
+    private static boolean style(Activity activity, View actions, boolean layoutChanged, boolean isAlbum) {
         View page = actions.getParent() instanceof View ? (View) actions.getParent() : actions;
         Dock dock = actions.getTag(DOCK_TAG) instanceof Dock ? (Dock) actions.getTag(DOCK_TAG) : null;
         if (!DOCK.equals(actions.getTag()) || dock == null) {
             actions.setTag(DOCK);
             grow(actions, activity.getResources().getDisplayMetrics().density);
-            dock = new Dock(activity, actions);
+            dock = new Dock(activity, actions, isAlbum);
             actions.setTag(DOCK_TAG, dock);
             docks(activity).add(dock);
             // A single picture, GIF or video can open with its controls hidden. Albums cannot:
             // Joey runs their top bar, so the two would start out of step.
-            if (!album(activity) && ModernUi.viewerOpensClean(activity)) {
+            if (!isAlbum && ModernUi.viewerOpensClean(activity)) {
                 dock.shown = false;
                 dock.fading = false;
             }
             layoutChanged = true;
         }
-        if (dock.page != page || dock.videoView == null || !dock.videoView.isAttachedToWindow() || layoutChanged) {
+        if (!layoutChanged && dock.fastCheck(page)) {
+            return false;
+        }
+        if (dock.page != page || (dock.videoView != null && !dock.videoView.isAttachedToWindow()) || layoutChanged) {
             dock.page = page;
             dock.videoView = find(page, "videoView");
         }
         View video = dock.videoView;
         boolean videoOpen = video instanceof ViewGroup && video.getVisibility() == View.VISIBLE;
+        boolean videoStateChanged = videoOpen != dock.videoOpen;
+        dock.videoOpen = videoOpen;
         if (!dock.gesturesApplied || layoutChanged) {
             clearGestures(activity, actions);
             dock.gesturesApplied = true;
         }
         if (videoOpen) {
-            boolean needPlayback = dock.playback == null || !dock.playback.isAttachedToWindow() || layoutChanged;
+            boolean needPlayback = dock.playback == null || !dock.playback.isAttachedToWindow()
+                    || layoutChanged || videoStateChanged;
             if (needPlayback) {
                 View found = find(page, "exo_controls_container");
                 if (found != null && found != dock.playback) {
@@ -216,10 +237,12 @@ public final class ViewerDock {
             }
         }
         boolean moved = placeShade(dock, actions, videoOpen ? (ViewGroup) video : null);
+        dock.shadeHost = videoOpen ? video : page;
         // A clip or GIF closes on a swipe or the system back. A visible button does the same.
-        if (videoOpen && !album(activity)
-                && (dock.back == null || !dock.back.isAttachedToWindow() || layoutChanged)) {
+        if (videoOpen && !isAlbum
+                && (dock.back == null || !dock.back.isAttachedToWindow() || layoutChanged || videoStateChanged)) {
             placeBack(activity, dock);
+            dock.backChecked = true;
         }
         if (videoOpen && dock.playback != null) {
             seat(dock, dock.playback, actions);
@@ -228,7 +251,7 @@ public final class ViewerDock {
         plant(actions);
         plant(dock.playback);
         plant(dock.shell);
-        if (album(activity)) follow(dock);
+        if (isAlbum) follow(dock);
         // Joey hides its controls on its own timer. They are shown again in place; the frame is
         // still drawn, so a back-and-forth with Joey cannot drop frames during playback.
         if (dock.shown && !dock.fading) {
@@ -237,7 +260,12 @@ public final class ViewerDock {
             hold(dock.shade);
             hold(dock.back);
         }
-        if (!album(activity) && !dock.waiting) dock.schedule();
+        if (!isAlbum && dock.shown && !dock.fading && !dock.waiting && videoOpen) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (layoutChanged || videoStateChanged || now - dock.lastPlayCheck >= PLAY_POLL_MS) {
+                dock.schedule();
+            }
+        }
         // Hidden and settled: a row that arrives late, such as a clip's seek row, starts hidden too.
         if (!dock.shown && !dock.fading) {
             conceal(actions);
@@ -263,8 +291,7 @@ public final class ViewerDock {
      */
     private static void seat(Dock dock, View playback, View actions) {
         int height = actions.getHeight();
-        float density = actions.getResources().getDisplayMetrics().density;
-        if (height > 0 && height < Math.round(160 * density)) dock.row = height;
+        if (height > 0 && height < dock.maxRow) dock.row = height;
         if (dock.row <= 0 || playback.getPaddingBottom() == dock.row) return;
         playback.setPadding(playback.getPaddingLeft(), playback.getPaddingTop(), playback.getPaddingRight(), dock.row);
     }
@@ -283,6 +310,14 @@ public final class ViewerDock {
         view.animate().cancel();
         view.setAlpha(0f);
         quiet(view, true);
+    }
+
+    private static boolean isPlanted(View view) {
+        return view == null || view.getVisibility() == View.VISIBLE;
+    }
+
+    private static boolean isConcealed(View view) {
+        return view == null || view.getAlpha() == 0f;
     }
 
     /** Gone removes a row from the layout. Visible with alpha is what the fade uses. */
@@ -438,7 +473,11 @@ public final class ViewerDock {
 
     /** The album toolbar and the bottom icons fade as one. A separate tap was sending them opposite ways. */
     private static void follow(Dock dock) {
-        View toolbar = find(dock.activity, "toolbar");
+        View toolbar = dock.toolbar;
+        if (toolbar == null || !toolbar.isAttachedToWindow()) {
+            toolbar = find(dock.activity, "toolbar");
+            dock.toolbar = toolbar;
+        }
         if (toolbar == null) return;
         boolean top = toolbar.getVisibility() == View.VISIBLE && toolbar.getAlpha() > 0.5f;
         if (top == dock.shown) return;
@@ -527,6 +566,8 @@ public final class ViewerDock {
     private static final class Dock implements Runnable {
         final Activity activity;
         final View actions;
+        final boolean isAlbum;
+        final int maxRow;
         View page;
         View videoView;
         View playback;
@@ -535,17 +576,75 @@ public final class ViewerDock {
         View more;
         View collapse;
         View shade;
+        View shadeHost;
         View back;
+        View toolbar;
         int row;
         boolean gesturesApplied;
+        boolean videoOpen;
+        boolean backChecked;
         boolean shown = true;
         boolean waiting;
         boolean fading;
+        long lastPlayCheck;
         ValueAnimator motion;
 
-        Dock(Activity activity, View actions) {
+        Dock(Activity activity, View actions, boolean isAlbum) {
             this.activity = activity;
             this.actions = actions;
+            this.isAlbum = isAlbum;
+            this.maxRow = Math.round(160 * actions.getResources().getDisplayMetrics().density);
+        }
+
+        /**
+         * Per-frame O(1) fast path when layout has not changed. Skips view-tree lookups,
+         * resource queries, and reflective playback checks while settled.
+         */
+        boolean fastCheck(View currentPage) {
+            if (page != currentPage || !gesturesApplied) return false;
+            if (videoView != null && !videoView.isAttachedToWindow()) return false;
+            boolean open = videoView instanceof ViewGroup && videoView.getVisibility() == View.VISIBLE;
+            if (open != videoOpen) return false;
+            View host = open ? videoView : currentPage;
+            if (shadeHost != host || (shade != null && shade.getParent() != host)) return false;
+            if (open) {
+                if (playback != null && !playback.isAttachedToWindow()) return false;
+                if (!isAlbum && (!backChecked || (back != null && !back.isAttachedToWindow()))) return false;
+                if (playback != null) {
+                    int h = actions.getHeight();
+                    if (h > 0 && h < maxRow && h != row) return false;
+                    if (row > 0 && playback.getPaddingBottom() != row) return false;
+                    if (!isPlanted(progress) || !isPlanted(more)) return false;
+                    if (collapse != null && collapse.getVisibility() != View.GONE) return false;
+                }
+            }
+            if (!isPlanted(actions) || !isPlanted(playback) || !isPlanted(shell)) return false;
+            if (isAlbum) {
+                if (toolbar != null && !toolbar.isAttachedToWindow()) return false;
+                if (toolbar != null) {
+                    boolean top = toolbar.getVisibility() == View.VISIBLE && toolbar.getAlpha() > 0.5f;
+                    if (top != shown) {
+                        if (top) show();
+                        else hide();
+                        return true;
+                    }
+                }
+            }
+            if (!fading) {
+                if (shown) {
+                    if (!isPlanted(shade) || !isPlanted(back)) return false;
+                    if (!isAlbum && !waiting && open) {
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (now - lastPlayCheck >= PLAY_POLL_MS) {
+                            schedule();
+                        }
+                    }
+                } else {
+                    if (!isConcealed(actions) || !isConcealed(playback)
+                            || !isConcealed(shade) || !isConcealed(back)) return false;
+                }
+            }
+            return true;
         }
 
         void toggle() {
@@ -574,6 +673,7 @@ public final class ViewerDock {
         }
 
         void schedule() {
+            lastPlayCheck = android.os.SystemClock.uptimeMillis();
             activity.getWindow().getDecorView().removeCallbacks(this);
             waiting = false;
             if (shown && playing(videoView)) {

@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.8.6",
+  "version": "1.8.7",
   "patches": [
     {
       "name": "Arctic Shift restore",
@@ -82,7 +82,7 @@
     },
     {
       "name": "Battery efficiency",
-      "description": "Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics, DataTransport, Remote Config listeners/fetches, Crashlytics breadcrumb/key logging, per-request analytics regex matching, Play Billing reconnects and pause checks, PiracyChecker, and the defunct Gfycat SDK; tightens ExoPlayer feed video buffering (5 s min / 15 s max) and unbinds the :filedownloader process after downloads finish.",
+      "description": "Stops background ad SDK initializers (AppLovin, Meta Audience Network, AdMob), Firebase/GMS analytics, DataTransport job scheduling, Crashlytics data collection and breadcrumb/key logging, Remote Config listeners/fetches, per-request analytics regex matching, Play Billing reconnects and pause checks, PiracyChecker, and the defunct Gfycat SDK; enforces battery-not-low constraints on Mail/Track WorkManager polling and skips Track polling when no posts are tracked; tightens ExoPlayer feed video buffering (5 s min / 15 s max), pauses/releases feed video immediately on screen-off or background, and unbinds the :filedownloader process after downloads finish.",
       "default": true,
       "category": null,
       "compatiblePackages": [

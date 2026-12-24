@@ -1045,3 +1045,119 @@ object OpenYouTubeActivityFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("Landroid/content/Context;", "Ljava/lang/String;"),
 )
+
+object DataTransportJobScheduleFingerprint : Fingerprint(
+    definingClass = "Lcom/google/android/datatransport/runtime/scheduling/jobscheduling/JobInfoScheduler;",
+    name = "b",
+    returnType = "V",
+    parameters = listOf(
+        "Lcom/google/android/datatransport/runtime/TransportContext;",
+        "I",
+        "Z",
+    ),
+)
+
+object CrashlyticsDataCollectionEnabledFingerprint : Fingerprint(
+    definingClass = "Lcom/google/firebase/crashlytics/internal/common/DataCollectionArbiter;",
+    name = "d",
+    returnType = "Z",
+    parameters = emptyList(),
+)
+
+object CrashlyticsSetDataCollectionFingerprint : Fingerprint(
+    definingClass = "Lcom/google/firebase/crashlytics/internal/common/DataCollectionArbiter;",
+    name = "g",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/Boolean;"),
+)
+
+object CrashlyticsGrantDataCollectionFingerprint : Fingerprint(
+    definingClass = "Lcom/google/firebase/crashlytics/internal/common/DataCollectionArbiter;",
+    name = "c",
+    returnType = "V",
+    parameters = listOf("Z"),
+)
+
+object BootMailScheduleFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/NotificationStuff/BootBroadCastReceiver;",
+    name = "a",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object BootTrackScheduleFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/NotificationStuff/BootBroadCastReceiver;",
+    name = "b",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object MailNotificationScheduleFingerprint : Fingerprint(
+    definingClass = "Ldb/a;",
+    name = "j",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object TrackNotificationScheduleFingerprint : Fingerprint(
+    definingClass = "Ldb/c;",
+    name = "e",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object TrackedPostsAddFingerprint : Fingerprint(
+    definingClass = "Lk9/a;",
+    name = "i",
+    returnType = "V",
+    parameters = listOf("Lnet/dean/jraw/models/Submission;"),
+)
+
+object TrackedPostsRemoveFingerprint : Fingerprint(
+    definingClass = "Lk9/a;",
+    name = "k",
+    returnType = "Z",
+    parameters = listOf("Ljava/lang/String;"),
+)
+
+object HomeActivityPauseFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/HomeActivity;",
+    name = "onPause",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object HomeActivityStopFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/HomeActivity;",
+    name = "onStop",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object HomeActivityResumeFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/HomeActivity;",
+    name = "onResume",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object BaseActivityWindowFocusFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/BaseActivity;",
+    name = "onWindowFocusChanged",
+    returnType = "V",
+    parameters = listOf("Z"),
+)
+
+object ExoPrepareMediaFingerprint : Fingerprint(
+    definingClass = "Lab/c;",
+    name = "e1",
+    returnType = "V",
+    parameters = listOf("Z", "Landroid/net/Uri;", "Z"),
+)
+
+object ExoResumePlaybackFingerprint : Fingerprint(
+    definingClass = "Lab/c;",
+    name = "h1",
+    returnType = "V",
+    parameters = emptyList(),
+)

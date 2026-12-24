@@ -32,6 +32,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -98,6 +99,7 @@ public final class YouTubePlayer {
     private static final LruCache<String, ResolvedStream> STREAM_CACHE = new LruCache<>(32);
     private static final LruCache<String, PlaybackEntry> PLAYBACK_ENTRIES = new LruCache<>(32);
     private static final LruCache<String, Long> FAILED_CACHE = new LruCache<>(64);
+    private static final ConcurrentHashMap<String, InFlight> IN_FLIGHT = new ConcurrentHashMap<>();
     private static final Map<String, Long> BYPASS_ONCE = new ConcurrentHashMap<>();
     private static final WeakHashMap<Object, FeedPending> FEED_PENDING = new WeakHashMap<>();
 
@@ -293,6 +295,11 @@ public final class YouTubePlayer {
     private static final class FeedPending {
         int gen;
         Runnable pending;
+    }
+
+    private static final class InFlight {
+        final CountDownLatch latch = new CountDownLatch(1);
+        volatile ResolvedStream result;
     }
 
     private YouTubePlayer() {
@@ -870,14 +877,47 @@ public final class YouTubePlayer {
             Log.i(TAG, "skipping recently failed id=" + videoId);
             return null;
         }
-        ResolvedStream fresh = extractStream(context, videoId, maxHeight);
-        if (fresh != null) {
-            FAILED_CACHE.remove(cacheKey);
-            STREAM_CACHE.put(cacheKey, fresh);
-        } else {
-            FAILED_CACHE.put(cacheKey, now + FAIL_TTL_MS);
+
+        InFlight mine = new InFlight();
+        InFlight existing = IN_FLIGHT.putIfAbsent(cacheKey, mine);
+        if (existing != null) {
+            Log.i(TAG, "coalescing in-flight extraction id=" + videoId);
+            try {
+                existing.latch.await();
+                return existing.result;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
         }
-        return fresh;
+
+        ResolvedStream fresh = null;
+        try {
+            long recheckNow = System.currentTimeMillis();
+            ResolvedStream rechecked = STREAM_CACHE.get(cacheKey);
+            if (rechecked != null && rechecked.expiresAtMs > recheckNow) {
+                fresh = rechecked;
+                return fresh;
+            }
+            Long recheckFailed = FAILED_CACHE.get(cacheKey);
+            if (recheckFailed != null && recheckFailed > recheckNow) {
+                Log.i(TAG, "skipping recently failed id=" + videoId);
+                return null;
+            }
+
+            fresh = extractStream(context, videoId, maxHeight);
+            if (fresh != null) {
+                FAILED_CACHE.remove(cacheKey);
+                STREAM_CACHE.put(cacheKey, fresh);
+            } else {
+                FAILED_CACHE.put(cacheKey, System.currentTimeMillis() + FAIL_TTL_MS);
+            }
+            return fresh;
+        } finally {
+            mine.result = fresh;
+            IN_FLIGHT.remove(cacheKey, mine);
+            mine.latch.countDown();
+        }
     }
 
     static void evictCachedStream(String videoId, int maxHeight) {
