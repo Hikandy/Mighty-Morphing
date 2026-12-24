@@ -136,6 +136,29 @@ public final class MediaDownload {
         current = files.isEmpty() ? describe(submission, text(submission, "g0")) : files.get(0);
     }
 
+    /** Hands back a queued custom video name (for YouTube downloads) or the given default. */
+    static String consumeCustomVideoName(String url, String fallback) {
+        if (url != null && !url.isEmpty()) {
+            String leaf = joeyLeaf(url);
+            String wanted = take(leaf);
+            if (wanted != null) {
+                pending = null;
+                return wanted;
+            }
+        }
+        String video = VIDEOS.poll();
+        if (video != null) {
+            pending = null;
+            return video;
+        }
+        if (pending != null) {
+            String name = pending;
+            pending = null;
+            return name;
+        }
+        return fallback;
+    }
+
     /** The viewer calls Joey's save directly. Register the chosen name first. */
     public static void prepare(Activity activity, String url) {
         if (activity == null || url == null || url.isEmpty()) return;
@@ -163,12 +186,17 @@ public final class MediaDownload {
                 }
             }
         }
-        if (known == null && viewer(activity)) known = current;
+        boolean isYoutube = YouTubePlayer.isYouTubeUrl(url);
+        if (known == null && viewer(activity)) {
+            if (!isYoutube || (current != null && YouTubePlayer.sameVideoId(current.url, url))) {
+                known = current;
+            }
+        }
         if (known == null) return;
         File copy = copy(known);
         copy.url = url;
         String lower = url.toLowerCase(Locale.US);
-        copy.video = known.video || lower.contains("v.redd.it") || lower.contains(".mp4");
+        copy.video = known.video || lower.contains("v.redd.it") || lower.contains(".mp4") || isYoutube;
         naming = true;
         try {
             remember(activity, copy, 0);
@@ -248,7 +276,8 @@ public final class MediaDownload {
         String url = text(submission, "g0");
         String domain = text(submission, "R");
         if (url != null && (url.contains("v.redd.it") || direct(url)
-                || url.toLowerCase(Locale.US).contains("redgifs.com"))) return true;
+                || url.toLowerCase(Locale.US).contains("redgifs.com")
+                || (MorpheSettings.youtubeExoPlayer(item.getContext()) && YouTubePlayer.isYouTubeUrl(url)))) return true;
         if (domain == null) return false;
         String host = domain.toLowerCase(Locale.US);
         return host.equals("i.redd.it") || host.equals("v.redd.it") || host.equals("preview.redd.it")
@@ -644,7 +673,8 @@ public final class MediaDownload {
             String url = text(submission, "g0");
             if (url == null) url = textOf(get(node, "url"));
             if (url == null) return list;
-            boolean video = url.contains("v.redd.it") || (node != null && bool(get(node, "is_video")));
+            boolean youtube = MorpheSettings.youtubeExoPlayer() && YouTubePlayer.isYouTubeUrl(url);
+            boolean video = youtube || url.contains("v.redd.it") || (node != null && bool(get(node, "is_video")));
             if (!video && !direct(url)) {
                 String preview = previewUrl(node);
                 if (preview == null) return list;
@@ -1026,7 +1056,7 @@ public final class MediaDownload {
         file.width = size[0];
         file.height = size[1];
         file.url = url;
-        file.video = url != null && url.contains("v.redd.it");
+        file.video = url != null && (url.contains("v.redd.it") || YouTubePlayer.isYouTubeUrl(url));
         stamp(submission, file);
         return file;
     }

@@ -87,6 +87,8 @@ public final class YouTubePlayer {
 
     private static volatile Field sResolverCallbackField;
     private static volatile Field sResolverCancelledField;
+    private static volatile Field sResolverIsVideoField;
+    private static volatile Field sViewerUrlField;
     private static volatile Method sResolverDeliverMethod;
     private static volatile Field sControllerWindowField;
     private static volatile Field sControllerPositionField;
@@ -118,6 +120,8 @@ public final class YouTubePlayer {
         final String userAgent;
         final long expiresAtMs;
         final long audioContentLength;
+        final long videoContentLength;
+        final String videoTitle;
         final long durationMs;
         final String videoMime;
         final String videoCodecs;
@@ -140,20 +144,20 @@ public final class YouTubePlayer {
         final long audioIndexEnd;
 
         ResolvedStream(String videoUrl, String audioUrl, boolean isHls, int height, String userAgent, long expiresAtMs) {
-            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, 0L,
+            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, 0L, 0L, "",
                     0L, "", "", 0, 0, 0, "", 0L, 0L, 0L, 0L,
                     "", "", 0, 0, "", 0L, 0L, 0L, 0L);
         }
 
         ResolvedStream(String videoUrl, String audioUrl, boolean isHls, int height, String userAgent, long expiresAtMs, long audioContentLength) {
-            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, audioContentLength,
+            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, audioContentLength, 0L, "",
                     0L, "", "", 0, 0, 0, "", 0L, 0L, 0L, 0L,
                     "", "", 0, 0, "", 0L, 0L, 0L, 0L);
         }
 
         ResolvedStream(
                 String videoUrl, String audioUrl, boolean isHls, int height, String userAgent,
-                long expiresAtMs, long audioContentLength, long durationMs,
+                long expiresAtMs, long audioContentLength, long videoContentLength, String videoTitle, long durationMs,
                 String videoMime, String videoCodecs, int width, int fps, int videoBitrate, String videoItag,
                 long videoInitStart, long videoInitEnd, long videoIndexStart, long videoIndexEnd,
                 String audioMime, String audioCodecs, int audioBitrate, int audioSampleRate, String audioItag,
@@ -166,6 +170,8 @@ public final class YouTubePlayer {
             this.userAgent = userAgent;
             this.expiresAtMs = expiresAtMs;
             this.audioContentLength = audioContentLength;
+            this.videoContentLength = videoContentLength;
+            this.videoTitle = videoTitle != null ? videoTitle : "";
             this.durationMs = durationMs;
             this.videoMime = videoMime != null ? videoMime : "";
             this.videoCodecs = videoCodecs != null ? videoCodecs : "";
@@ -310,6 +316,51 @@ public final class YouTubePlayer {
         return SYNTHETIC_PREFIX + videoId + ".mp4";
     }
 
+    static String extractVideoId(String url) {
+        if (url == null || url.isEmpty()) return null;
+        ParsedLink parsed = parseUrl(url);
+        if (parsed != null) return parsed.videoId;
+        if (url.startsWith(SYNTHETIC_PREFIX)) {
+            String rest = url.substring(SYNTHETIC_PREFIX.length());
+            if (rest.endsWith(".mp4")) {
+                rest = rest.substring(0, rest.length() - 4);
+            }
+            if (VIDEO_ID.matcher(rest).matches()) {
+                return rest;
+            }
+        }
+        return null;
+    }
+
+    static boolean isYouTubeUrl(String url) {
+        return extractVideoId(url) != null;
+    }
+
+    static boolean sameVideoId(String urlA, String urlB) {
+        String idA = extractVideoId(urlA);
+        if (idA == null) return false;
+        String idB = extractVideoId(urlB);
+        return idA.equals(idB);
+    }
+
+    /**
+     * Hooked at the start of BaseActivity.x1().
+     * Handles YouTube downloads directly when triggered from PhotoViewer or the post download icon.
+     */
+    public static boolean downloadIfYouTube(Activity activity, String url) {
+        if (activity == null || url == null || url.isEmpty()) return false;
+        try {
+            if (!MorpheSettings.youtubeExoPlayer(activity)) return false;
+            String videoId = extractVideoId(url);
+            if (videoId == null) return false;
+            YouTubeDownloader.start(activity, videoId, url);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "downloadIfYouTube failed: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     /**
      * Hooked in id.a.l(String, String, String, String) before Joey's URL switch.
      * Resolves YouTube streams asynchronously and hands a synthetic key to PhotoViewer.
@@ -321,6 +372,7 @@ public final class YouTubePlayer {
             ParsedLink parsed = parseUrl(url);
             if (parsed == null) return false;
 
+            markViewerVideoUrl(resolver, url);
             Context ctx = resolveContext(resolver);
             Log.i(TAG, "resolveInViewer id=" + parsed.videoId + " startMs=" + parsed.startMs);
             LOADER.execute(() -> {
@@ -650,7 +702,7 @@ public final class YouTubePlayer {
 
     // region extraction
 
-    private static ResolvedStream getOrExtract(Context context, String videoId, int maxHeight) {
+    static ResolvedStream getOrExtract(Context context, String videoId, int maxHeight) {
         String cacheKey = videoId + "@" + maxHeight;
         long now = System.currentTimeMillis();
         ResolvedStream cached = STREAM_CACHE.get(cacheKey);
@@ -670,6 +722,79 @@ public final class YouTubePlayer {
             FAILED_CACHE.put(cacheKey, now + FAIL_TTL_MS);
         }
         return fresh;
+    }
+
+    static void evictCachedStream(String videoId, int maxHeight) {
+        String cacheKey = videoId + "@" + maxHeight;
+        STREAM_CACHE.remove(cacheKey);
+        FAILED_CACHE.remove(cacheKey);
+    }
+
+    static ResolvedStream extractNonHlsFallback(Context context, String videoId, int maxHeight) {
+        String visitorData = null;
+        long now = System.currentTimeMillis();
+        if (now >= sVrBotBlockedUntilMs) {
+            try {
+                JSONObject vrResp = postPlayer(videoId, clientAndroidVr(), UA_ANDROID_VR,
+                        CLIENT_ID_ANDROID_VR, CLIENT_VER_ANDROID_VR, null, null);
+                if (vrResp != null) {
+                    JSONObject rc = vrResp.optJSONObject("responseContext");
+                    if (rc != null) {
+                        String vd = rc.optString("visitorData", "");
+                        if (!vd.isEmpty()) {
+                            visitorData = vd;
+                            cacheVisitorData(vd);
+                        }
+                    }
+                    ResolvedStream stream = selectBestStream(vrResp, maxHeight, UA_ANDROID_VR, false);
+                    if (stream != null && !stream.isHls && streamStartOk(stream)) {
+                        return stream;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.i(TAG, "nonHls ANDROID_VR failed: " + t.getClass().getSimpleName());
+            }
+        }
+        if (context != null) {
+            visitorData = getOrFetchVisitorData(visitorData);
+            String gvsPot = visitorData != null ? YouTubePotClient.mintToken(context, visitorData) : null;
+            String videoPot = YouTubePotClient.mintToken(context, videoId);
+            if (gvsPot != null || videoPot != null) {
+                try {
+                    JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
+                            CLIENT_ID_ANDROID, CLIENT_VER_ANDROID,
+                            videoPot != null ? videoPot : gvsPot, visitorData);
+                    ResolvedStream base = selectBestStream(andResp, maxHeight, UA_ANDROID, false);
+                    if (base != null && !base.isHls) {
+                        ResolvedStream cand = withPot(base, gvsPot != null ? gvsPot : videoPot);
+                        if (streamStartOk(cand)) return cand;
+                    }
+                } catch (Throwable t) {
+                    Log.i(TAG, "nonHls ANDROID+PoT failed: " + t.getClass().getSimpleName());
+                }
+            }
+        }
+        try {
+            JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
+                    CLIENT_ID_ANDROID, CLIENT_VER_ANDROID, null, visitorData);
+            ResolvedStream stream = selectBestStream(andResp, maxHeight, UA_ANDROID, false);
+            if (stream != null && !stream.isHls && streamStartOk(stream)) {
+                return stream;
+            }
+        } catch (Throwable t) {
+            Log.i(TAG, "nonHls ANDROID failed: " + t.getClass().getSimpleName());
+        }
+        try {
+            JSONObject iosResp = postPlayer(videoId, clientIos(), UA_IOS,
+                    CLIENT_ID_IOS, CLIENT_VER_IOS, null, visitorData);
+            ResolvedStream stream = selectBestStream(iosResp, maxHeight, UA_IOS, false);
+            if (stream != null && !stream.isHls && streamStartOk(stream)) {
+                return stream;
+            }
+        } catch (Throwable t) {
+            Log.i(TAG, "nonHls IOS failed: " + t.getClass().getSimpleName());
+        }
+        return null;
     }
 
     static ResolvedStream extractStream(Context context, String videoId, int maxHeight) {
@@ -827,6 +952,10 @@ public final class YouTubePlayer {
     }
 
     static ResolvedStream selectBestStream(JSONObject response, int maxHeight, String userAgent) {
+        return selectBestStream(response, maxHeight, userAgent, true);
+    }
+
+    static ResolvedStream selectBestStream(JSONObject response, int maxHeight, String userAgent, boolean allowHls) {
         if (response == null) return null;
         JSONObject playability = response.optJSONObject("playabilityStatus");
         if (playability != null && !"OK".equals(playability.optString("status", ""))) {
@@ -837,6 +966,8 @@ public final class YouTubePlayer {
 
         int capHeight = maxHeight > 0 ? maxHeight : 720;
         long expiresAt = System.currentTimeMillis() + STREAM_TTL_MS;
+        JSONObject details = response.optJSONObject("videoDetails");
+        String videoTitle = details != null ? details.optString("title", "") : "";
 
         // Try adaptive video + audio first for HD hardware-decoded DashMediaSource playback.
         JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
@@ -846,12 +977,9 @@ public final class YouTubePlayer {
             if (bestVideo != null && bestAudio != null) {
                 long durationMs = bestVideo.optLong("approxDurationMs", 0L);
                 if (durationMs <= 0L) durationMs = bestAudio.optLong("approxDurationMs", 0L);
-                if (durationMs <= 0L) {
-                    JSONObject details = response.optJSONObject("videoDetails");
-                    if (details != null) {
-                        long secs = details.optLong("lengthSeconds", 0L);
-                        if (secs > 0L) durationMs = secs * 1000L;
-                    }
+                if (durationMs <= 0L && details != null) {
+                    long secs = details.optLong("lengthSeconds", 0L);
+                    if (secs > 0L) durationMs = secs * 1000L;
                 }
                 JSONObject vInit = bestVideo.optJSONObject("initRange");
                 JSONObject vIdx = bestVideo.optJSONObject("indexRange");
@@ -867,6 +995,8 @@ public final class YouTubePlayer {
                         userAgent,
                         expiresAt,
                         bestAudio.optLong("contentLength", 0L),
+                        bestVideo.optLong("contentLength", 0L),
+                        videoTitle,
                         durationMs,
                         baseMime(vRawMime),
                         extractCodecs(vRawMime),
@@ -892,9 +1022,13 @@ public final class YouTubePlayer {
         }
 
         // Next: HLS manifest (live streams or iOS responses)
-        String hls = streamingData.optString("hlsManifestUrl", "");
-        if (!hls.isEmpty()) {
-            return new ResolvedStream(hls, null, true, capHeight, userAgent, expiresAt);
+        if (allowHls) {
+            String hls = streamingData.optString("hlsManifestUrl", "");
+            if (!hls.isEmpty()) {
+                return new ResolvedStream(hls, null, true, capHeight, userAgent, expiresAt, 0L, 0L, videoTitle,
+                        0L, "", "", 0, 0, 0, "", 0L, 0L, 0L, 0L,
+                        "", "", 0, 0, "", 0L, 0L, 0L, 0L);
+            }
         }
 
         // Fallback: progressive muxed MP4
@@ -902,13 +1036,26 @@ public final class YouTubePlayer {
         if (formats != null) {
             JSONObject bestMuxed = pickBestVideo(formats, capHeight);
             if (bestMuxed != null) {
+                String mRawMime = bestMuxed.optString("mimeType", "");
                 return new ResolvedStream(
                         bestMuxed.optString("url"),
                         null,
                         false,
                         bestMuxed.optInt("height"),
                         userAgent,
-                        expiresAt
+                        expiresAt,
+                        0L,
+                        bestMuxed.optLong("contentLength", 0L),
+                        videoTitle,
+                        bestMuxed.optLong("approxDurationMs", 0L),
+                        baseMime(mRawMime),
+                        extractCodecs(mRawMime),
+                        bestMuxed.optInt("width", 0),
+                        bestMuxed.optInt("fps", 30),
+                        bestMuxed.optInt("bitrate", 0),
+                        String.valueOf(bestMuxed.optInt("itag", 0)),
+                        0L, 0L, 0L, 0L,
+                        "", "", 0, 0, "", 0L, 0L, 0L, 0L
                 );
             }
         }
@@ -1107,7 +1254,7 @@ public final class YouTubePlayer {
         String audio = stream.audioUrl == null ? null : appendPot(stream.audioUrl, pot);
         return new ResolvedStream(
                 video, audio, stream.isHls, stream.height, stream.userAgent,
-                stream.expiresAtMs, stream.audioContentLength, stream.durationMs,
+                stream.expiresAtMs, stream.audioContentLength, stream.videoContentLength, stream.videoTitle, stream.durationMs,
                 stream.videoMime, stream.videoCodecs, stream.width, stream.fps, stream.videoBitrate, stream.videoItag,
                 stream.videoInitStart, stream.videoInitEnd, stream.videoIndexStart, stream.videoIndexEnd,
                 stream.audioMime, stream.audioCodecs, stream.audioBitrate, stream.audioSampleRate, stream.audioItag,
@@ -1436,6 +1583,34 @@ public final class YouTubePlayer {
             pos.setLong(controller, startMs);
         } catch (Throwable t) {
             Log.d(TAG, "applyInitialSeek failed: " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void markViewerVideoUrl(Object resolver, String url) {
+        try {
+            Field isVideo = sResolverIsVideoField;
+            if (isVideo == null) {
+                isVideo = resolver.getClass().getDeclaredField("h");
+                isVideo.setAccessible(true);
+                sResolverIsVideoField = isVideo;
+            }
+            isVideo.setBoolean(resolver, true);
+        } catch (Throwable t) {
+            Log.d(TAG, "markViewerVideoUrl(h) failed: " + t.getClass().getSimpleName());
+        }
+        try {
+            Object cb = resolverCallback(resolver);
+            if (cb != null && "ja.v".equals(cb.getClass().getName())) {
+                Field yField = sViewerUrlField;
+                if (yField == null) {
+                    yField = cb.getClass().getDeclaredField("y");
+                    yField.setAccessible(true);
+                    sViewerUrlField = yField;
+                }
+                yField.set(cb, url);
+            }
+        } catch (Throwable t) {
+            Log.d(TAG, "markViewerVideoUrl(y) failed: " + t.getClass().getSimpleName());
         }
     }
 

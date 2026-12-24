@@ -51,7 +51,7 @@ private val youtubePlayerManifestPatch = resourcePatch {
 @Suppress("unused")
 val youtubePlayerPatch = bytecodePatch(
     name = "YouTube native player",
-    description = "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with optional inline feed autoplay (400 ms settle debounce), timestamp auto-seek, configurable quality (default 720p), and optional PotHelper PoToken support. Extra settings in Joey Settings - Morphe Settings.",
+    description = "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with optional inline feed autoplay (400 ms settle debounce), timestamp auto-seek, configurable quality (default 720p), optional PotHelper PoToken support, and native downloads (with audio) from the viewer and post download icons. Extra settings in Joey Settings - Morphe Settings.",
 ) {
     compatibleWith(JOEY)
     dependsOn(youtubePlayerManifestPatch)
@@ -124,6 +124,19 @@ val youtubePlayerPatch = bytecodePatch(
             """
             invoke-static {p0}, $EXTENSION->cancelFeedAutoplay(Ljava/lang/Object;)V
             """,
+        )
+
+        val downloadStart = DownloadStartFingerprint.method
+        downloadStart.insertAt(
+            0,
+            """
+            iget-object v0, p0, Lo/o/joey/Activities/BaseActivity;->O:Ljava/lang/String;
+            invoke-static {p0, v0}, $EXTENSION->downloadIfYouTube(Landroid/app/Activity;Ljava/lang/String;)Z
+            move-result v0
+            if-eqz v0, :morphe_yt_dl_skip
+            return-void
+            """,
+            ExternalLabel("morphe_yt_dl_skip", downloadStart.instructions[0]),
         )
 
         SettingsHookFingerprint.method.insertAt(

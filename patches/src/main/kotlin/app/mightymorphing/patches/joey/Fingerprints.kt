@@ -1031,3 +1031,10 @@ object FeedVideoResetFingerprint : Fingerprint(
     returnType = "V",
     parameters = emptyList(),
 )
+
+object DownloadStartFingerprint : Fingerprint(
+    definingClass = "Lo/o/joey/Activities/BaseActivity;",
+    name = "x1",
+    returnType = "V",
+    parameters = emptyList(),
+)
