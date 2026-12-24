@@ -30,7 +30,6 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -76,7 +75,6 @@ public final class YouTubePlayer {
 
     private static final ExecutorService LOADER = CommentMedia.idlePool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final AtomicInteger SEQ = new AtomicInteger(1);
 
     private static final LruCache<String, ResolvedStream> STREAM_CACHE = new LruCache<>(32);
     private static final LruCache<String, PlaybackEntry> PLAYBACK_ENTRIES = new LruCache<>(32);
@@ -187,6 +185,10 @@ public final class YouTubePlayer {
         }
     }
 
+    static String syntheticKey(String videoId) {
+        return SYNTHETIC_PREFIX + videoId + ".mp4";
+    }
+
     /**
      * Hooked in id.a.l(String, String, String, String) before Joey's URL switch.
      * Resolves YouTube streams asynchronously and hands a synthetic key to PhotoViewer.
@@ -209,7 +211,7 @@ public final class YouTubePlayer {
                     if (isCancelled(resolver)) return;
                     if (stream != null) {
                         Log.i(TAG, "delivering id=" + parsed.videoId + " h=" + stream.height + " hls=" + stream.isHls + " audio=" + (stream.audioUrl != null));
-                        String key = SYNTHETIC_PREFIX + parsed.videoId + "/" + SEQ.getAndIncrement() + ".mp4";
+                        String key = syntheticKey(parsed.videoId);
                         PLAYBACK_ENTRIES.put(key, new PlaybackEntry(stream, parsed.startMs));
                         deliverToViewer(resolver, key);
                     } else {
@@ -279,7 +281,7 @@ public final class YouTubePlayer {
                             }
                             try {
                                 initFeedPlayer(holder);
-                                String key = SYNTHETIC_PREFIX + parsed.videoId + "/" + SEQ.getAndIncrement() + ".mp4";
+                                String key = syntheticKey(parsed.videoId);
                                 PLAYBACK_ENTRIES.put(key, new PlaybackEntry(stream, parsed.startMs));
                                 deliverToFeedHolder(holder, key);
                                 Log.i(TAG, "feedAutoplay started id=" + parsed.videoId + " h=" + stream.height);
