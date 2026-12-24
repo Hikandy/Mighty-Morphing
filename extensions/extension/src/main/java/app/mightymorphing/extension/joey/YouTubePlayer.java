@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.LruCache;
+import android.view.View;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -26,6 +27,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,6 +51,8 @@ public final class YouTubePlayer {
     private static final long VISITOR_TTL_MS = 30L * 60_000L;
     private static final long VR_BOT_COOLDOWN_MS = 10L * 60_000L;
     private static final long BYPASS_TTL_MS = 5_000L;
+    private static final long FEED_DEBOUNCE_MS = 400L;
+    private static final long FEED_CACHED_DEBOUNCE_MS = 80L;
 
     private static final String CLIENT_ID_ANDROID_VR = "28";
     private static final String CLIENT_VER_ANDROID_VR = "1.60.19";
@@ -77,12 +81,19 @@ public final class YouTubePlayer {
     private static final LruCache<String, ResolvedStream> STREAM_CACHE = new LruCache<>(32);
     private static final LruCache<String, PlaybackEntry> PLAYBACK_ENTRIES = new LruCache<>(32);
     private static final Map<String, Long> BYPASS_ONCE = new ConcurrentHashMap<>();
+    private static final WeakHashMap<Object, FeedPending> FEED_PENDING = new WeakHashMap<>();
 
     private static volatile Field sResolverCallbackField;
     private static volatile Field sResolverCancelledField;
     private static volatile Method sResolverDeliverMethod;
     private static volatile Field sControllerWindowField;
     private static volatile Field sControllerPositionField;
+    private static volatile Field sFeedUrlField;
+    private static volatile Field sFeedPausedField;
+    private static volatile Field sFeedPlayerField;
+    private static volatile Field sFeedViewField;
+    private static volatile Method sFeedInitMethod;
+    private static volatile Method sFeedDeliverMethod;
     private static volatile String sCachedVisitorData;
     private static volatile long sCachedVisitorExpiresAtMs;
     private static volatile long sVrBotBlockedUntilMs;
@@ -136,6 +147,11 @@ public final class YouTubePlayer {
             this.userAgent = stream.userAgent;
             this.startMs = startMs;
         }
+    }
+
+    private static final class FeedPending {
+        int gen;
+        Runnable pending;
     }
 
     private YouTubePlayer() {
@@ -206,6 +222,100 @@ public final class YouTubePlayer {
         } catch (Throwable t) {
             Log.w(TAG, "resolveInViewer failed: " + t.getClass().getSimpleName());
             return false;
+        }
+    }
+
+    /**
+     * Hooked in x8.f0.m() right before x8.f0.F()Z.
+     * Debounces YouTube feed autoplay, resolves streams asynchronously, and only initializes
+     * Joey's Lab/c ExoPlayer controller after extraction succeeds (silent fallback otherwise).
+     */
+    public static boolean startFeedAutoplay(Object holder) {
+        if (holder == null) return false;
+        try {
+            if (!MorpheSettings.youtubeExoPlayer() || !MorpheSettings.youtubeFeedAutoplay()) return false;
+            String url = feedUrl(holder);
+            ParsedLink parsed = parseUrl(url);
+            if (parsed == null) return false;
+
+            View view = feedView(holder);
+            Context ctx = view != null ? view.getContext() : ModernUi.getContext();
+            int maxH = ctx != null ? MorpheSettings.youtubeMaxHeight(ctx) : 720;
+            String cacheKey = parsed.videoId + "@" + maxH;
+            long now = System.currentTimeMillis();
+            ResolvedStream cached = STREAM_CACHE.get(cacheKey);
+            long delayMs = (cached != null && cached.expiresAtMs > now) ? FEED_CACHED_DEBOUNCE_MS : FEED_DEBOUNCE_MS;
+
+            final int expectedGen;
+            final Runnable task;
+            synchronized (FEED_PENDING) {
+                FeedPending fp = FEED_PENDING.get(holder);
+                if (fp == null) {
+                    fp = new FeedPending();
+                    FEED_PENDING.put(holder, fp);
+                }
+                if (fp.pending != null) {
+                    MAIN.removeCallbacks(fp.pending);
+                    fp.pending = null;
+                }
+                expectedGen = ++fp.gen;
+                task = () -> {
+                    synchronized (FEED_PENDING) {
+                        FeedPending cur = FEED_PENDING.get(holder);
+                        if (cur == null || cur.gen != expectedGen) return;
+                        cur.pending = null;
+                    }
+                    if (!isFeedHolderActive(holder, url, expectedGen)) return;
+                    Context useCtx = ctx != null ? ctx : ModernUi.getContext();
+                    Log.i(TAG, "feedAutoplay extract id=" + parsed.videoId + " startMs=" + parsed.startMs);
+                    LOADER.execute(() -> {
+                        if (!isFeedHolderActive(holder, url, expectedGen)) return;
+                        ResolvedStream stream = getOrExtract(useCtx, parsed.videoId, maxH);
+                        MAIN.post(() -> {
+                            if (!isFeedHolderActive(holder, url, expectedGen)) return;
+                            if (stream == null) {
+                                Log.i(TAG, "feedAutoplay silent fallback id=" + parsed.videoId);
+                                return;
+                            }
+                            try {
+                                initFeedPlayer(holder);
+                                String key = SYNTHETIC_PREFIX + parsed.videoId + "/" + SEQ.getAndIncrement() + ".mp4";
+                                PLAYBACK_ENTRIES.put(key, new PlaybackEntry(stream, parsed.startMs));
+                                deliverToFeedHolder(holder, key);
+                                Log.i(TAG, "feedAutoplay started id=" + parsed.videoId + " h=" + stream.height);
+                            } catch (Throwable t) {
+                                Log.w(TAG, "feedAutoplay start failed: " + t.getClass().getSimpleName());
+                            }
+                        });
+                    });
+                };
+                fp.pending = task;
+            }
+            MAIN.postDelayed(task, delayMs);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "startFeedAutoplay failed: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
+     * Hooked at the start of x8.f0.o() (pause) and x8.f0.t() (recycle/reset).
+     * Cancels any debounced or in-flight YouTube feed autoplay work for this ViewHolder.
+     */
+    public static void cancelFeedAutoplay(Object holder) {
+        if (holder == null) return;
+        Runnable toRemove = null;
+        synchronized (FEED_PENDING) {
+            FeedPending fp = FEED_PENDING.get(holder);
+            if (fp != null) {
+                fp.gen++;
+                toRemove = fp.pending;
+                fp.pending = null;
+            }
+        }
+        if (toRemove != null) {
+            MAIN.removeCallbacks(toRemove);
         }
     }
 
@@ -1118,6 +1228,96 @@ public final class YouTubePlayer {
             }
         }
         return ModernUi.getContext();
+    }
+
+    private static boolean isFeedHolderActive(Object holder, String expectedUrl, int expectedGen) {
+        synchronized (FEED_PENDING) {
+            FeedPending fp = FEED_PENDING.get(holder);
+            if (fp == null || fp.gen != expectedGen) return false;
+        }
+        if (isFeedPaused(holder)) return false;
+        if (!expectedUrl.equals(feedUrl(holder))) return false;
+        if (feedPlayer(holder) != null) return false;
+        View view = feedView(holder);
+        return view == null || view.isAttachedToWindow();
+    }
+
+    private static String feedUrl(Object holder) {
+        try {
+            Field f = sFeedUrlField;
+            if (f == null) {
+                f = holder.getClass().getDeclaredField("L");
+                f.setAccessible(true);
+                sFeedUrlField = f;
+            }
+            Object val = f.get(holder);
+            return val instanceof String ? (String) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isFeedPaused(Object holder) {
+        try {
+            Field f = sFeedPausedField;
+            if (f == null) {
+                f = holder.getClass().getDeclaredField("H");
+                f.setAccessible(true);
+                sFeedPausedField = f;
+            }
+            return f.getBoolean(holder);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static Object feedPlayer(Object holder) {
+        try {
+            Field f = sFeedPlayerField;
+            if (f == null) {
+                f = holder.getClass().getDeclaredField("G");
+                f.setAccessible(true);
+                sFeedPlayerField = f;
+            }
+            return f.get(holder);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static View feedView(Object holder) {
+        try {
+            Field f = sFeedViewField;
+            if (f == null) {
+                f = holder.getClass().getDeclaredField("v");
+                f.setAccessible(true);
+                sFeedViewField = f;
+            }
+            Object val = f.get(holder);
+            return val instanceof View ? (View) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void initFeedPlayer(Object holder) throws Exception {
+        Method m = sFeedInitMethod;
+        if (m == null) {
+            m = holder.getClass().getDeclaredMethod("C");
+            m.setAccessible(true);
+            sFeedInitMethod = m;
+        }
+        m.invoke(holder);
+    }
+
+    private static void deliverToFeedHolder(Object holder, String syntheticKey) throws Exception {
+        Method m = sFeedDeliverMethod;
+        if (m == null) {
+            m = holder.getClass().getDeclaredMethod("e", String.class);
+            m.setAccessible(true);
+            sFeedDeliverMethod = m;
+        }
+        m.invoke(holder, syntheticKey);
     }
 
     // endregion

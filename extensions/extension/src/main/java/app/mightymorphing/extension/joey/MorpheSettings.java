@@ -36,6 +36,7 @@ public final class MorpheSettings {
     private static final String KEY_DOWNLOAD_GIF = "comment_download_gif";
     private static final String KEY_YOUTUBE_INLINE = "comment_youtube_inline";
     private static final String KEY_YT_EXO = "youtube_exoplayer";
+    private static final String KEY_YT_FEED_AUTOPLAY = "youtube_exoplayer_feed_autoplay";
     private static final String KEY_YT_QUALITY = "youtube_exoplayer_quality";
     private static final String KEY_LIMIT = "comment_media_limit_mb";
     private static final String KEY_LINK_PREVIEW_LIMIT = "link_preview_limit";
@@ -64,6 +65,7 @@ public final class MorpheSettings {
     private static volatile Boolean sInlineComments;
     private static volatile Boolean sAutoplay;
     private static volatile Boolean sYoutubeExoPlayer;
+    private static volatile Boolean sYoutubeFeedAutoplay;
     private static volatile boolean sPrefsWatched;
     private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_WATCH =
             (sp, key) -> clearCache(key);
@@ -352,6 +354,25 @@ public final class MorpheSettings {
         prefs(context).edit().putBoolean(KEY_YT_EXO, value).apply();
     }
 
+    public static boolean youtubeFeedAutoplay(Context context) {
+        Boolean cached = sYoutubeFeedAutoplay;
+        if (cached != null) return cached;
+        if (context == null) return true;
+        boolean value = watchedPrefs(context).getBoolean(KEY_YT_FEED_AUTOPLAY, true);
+        sYoutubeFeedAutoplay = value;
+        return value;
+    }
+
+    public static boolean youtubeFeedAutoplay() {
+        Context app = ModernUi.getContext();
+        return app == null || youtubeFeedAutoplay(app);
+    }
+
+    public static void saveYoutubeFeedAutoplay(Context context, boolean value) {
+        sYoutubeFeedAutoplay = value;
+        watchedPrefs(context).edit().putBoolean(KEY_YT_FEED_AUTOPLAY, value).apply();
+    }
+
     /** Preferred maximum video height for YouTube ExoPlayer playback. Default is 720p. */
     public static int youtubeMaxHeight(Context context) {
         int val = prefs(context).getInt(KEY_YT_QUALITY, 720);
@@ -601,6 +622,7 @@ public final class MorpheSettings {
             sInlineComments = null;
             sAutoplay = null;
             sYoutubeExoPlayer = null;
+            sYoutubeFeedAutoplay = null;
             return;
         }
         if (KEY_RESIZE.equals(key)) sResizeEnabled = null;
@@ -608,6 +630,7 @@ public final class MorpheSettings {
         else if (KEY_INLINE.equals(key)) sInlineComments = null;
         else if (KEY_AUTOPLAY.equals(key)) sAutoplay = null;
         else if (KEY_YT_EXO.equals(key)) sYoutubeExoPlayer = null;
+        else if (KEY_YT_FEED_AUTOPLAY.equals(key)) sYoutubeFeedAutoplay = null;
     }
 
     private static SharedPreferences watchedPrefs(Context context) {

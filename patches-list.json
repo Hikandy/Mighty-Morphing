@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "patches": [
     {
       "name": "Arctic Shift restore",
@@ -552,7 +552,7 @@
     },
     {
       "name": "YouTube native player",
-      "description": "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with timestamp auto-seek, configurable quality (default 720p), and optional PotHelper PoToken support. Extra settings in Joey Settings - Morphe Settings.",
+      "description": "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with optional inline feed autoplay (400 ms settle debounce), timestamp auto-seek, configurable quality (default 720p), and optional PotHelper PoToken support. Extra settings in Joey Settings - Morphe Settings.",
       "default": true,
       "category": null,
       "compatiblePackages": [

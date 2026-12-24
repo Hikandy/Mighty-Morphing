@@ -1010,3 +1010,24 @@ object ExoBuildMediaSourceFingerprint : Fingerprint(
     returnType = "Lcom/google/android/exoplayer2/source/MediaSource;",
     parameters = listOf("Landroid/net/Uri;", "Ljava/lang/String;"),
 )
+
+object FeedVideoPlayFingerprint : Fingerprint(
+    definingClass = "Lx8/f0;",
+    name = "m",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object FeedVideoPauseFingerprint : Fingerprint(
+    definingClass = "Lx8/f0;",
+    name = "o",
+    returnType = "V",
+    parameters = emptyList(),
+)
+
+object FeedVideoResetFingerprint : Fingerprint(
+    definingClass = "Lx8/f0;",
+    name = "t",
+    returnType = "V",
+    parameters = emptyList(),
+)

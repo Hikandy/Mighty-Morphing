@@ -51,7 +51,7 @@ private val youtubePlayerManifestPatch = resourcePatch {
 @Suppress("unused")
 val youtubePlayerPatch = bytecodePatch(
     name = "YouTube native player",
-    description = "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with timestamp auto-seek, configurable quality (default 720p), and optional PotHelper PoToken support. Extra settings in Joey Settings - Morphe Settings.",
+    description = "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with optional inline feed autoplay (400 ms settle debounce), timestamp auto-seek, configurable quality (default 720p), and optional PotHelper PoToken support. Extra settings in Joey Settings - Morphe Settings.",
 ) {
     compatibleWith(JOEY)
     dependsOn(youtubePlayerManifestPatch)
@@ -97,6 +97,33 @@ val youtubePlayerPatch = bytecodePatch(
             return-object v0
             """,
             ExternalLabel("morphe_yt_media_skip", buildSource.instructions[0]),
+        )
+
+        val feedPlay = FeedVideoPlayFingerprint.method
+        val feedCheckIndex = feedPlay.indexOfReference("Lx8/f0;->F()Z")
+        feedPlay.insertAt(
+            feedCheckIndex,
+            """
+            invoke-static {p0}, $EXTENSION->startFeedAutoplay(Ljava/lang/Object;)Z
+            move-result v0
+            if-eqz v0, :morphe_yt_feed_skip
+            return-void
+            """,
+            ExternalLabel("morphe_yt_feed_skip", feedPlay.instructions[feedCheckIndex]),
+        )
+
+        FeedVideoPauseFingerprint.method.insertAt(
+            0,
+            """
+            invoke-static {p0}, $EXTENSION->cancelFeedAutoplay(Ljava/lang/Object;)V
+            """,
+        )
+
+        FeedVideoResetFingerprint.method.insertAt(
+            0,
+            """
+            invoke-static {p0}, $EXTENSION->cancelFeedAutoplay(Ljava/lang/Object;)V
+            """,
         )
 
         SettingsHookFingerprint.method.insertAt(

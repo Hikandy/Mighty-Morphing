@@ -153,15 +153,22 @@ public final class MorpheSettingsActivity extends Activity {
             yt.setLayoutParams(cardLayoutParams(activity, density));
             yt.addView(sectionTitle(activity, "YouTube player"));
             View ytQuality = youtubeQualityRow(activity);
+            View ytFeedAutoplay = toggleRow(activity, "Autoplay YouTube in feed",
+                    "Plays YouTube posts inline while scrolling (respects Joey's autoplay setting, 400 ms settle debounce)",
+                    MorpheSettings.youtubeFeedAutoplay(activity),
+                    (btn, checked) -> MorpheSettings.saveYoutubeFeedAutoplay(activity, checked));
             boolean ytEnabled = MorpheSettings.youtubeExoPlayer(activity);
             yt.addView(toggleRow(activity, "Play YouTube in ExoPlayer",
                     "Open YouTube links from posts and comments in Joey's native video player with timestamp auto-seek",
                     ytEnabled,
                     (btn, checked) -> {
                         MorpheSettings.saveYoutubeExoPlayer(activity, checked);
+                        setRowEnabled(ytFeedAutoplay, checked);
                         setRowEnabled(ytQuality, checked);
                     }));
+            setRowEnabled(ytFeedAutoplay, ytEnabled);
             setRowEnabled(ytQuality, ytEnabled);
+            yt.addView(ytFeedAutoplay);
             yt.addView(ytQuality);
             column.addView(yt);
         }
