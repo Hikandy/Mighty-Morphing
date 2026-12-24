@@ -80,11 +80,13 @@ final class YouTubePotClient {
             try {
                 String token = bindAndMint(app, pkg, provider[0], provider[1], bindingBytes);
                 if (token != null && !token.isEmpty()) {
+                    Log.i(TAG, "PoToken minted via " + provider[0] + " len=" + token.length());
                     CACHE.put(contentBinding, new CachedToken(token, now + TOKEN_TTL_MS));
                     return token;
                 }
+                Log.w(TAG, "PoToken provider " + provider[0] + " returned empty token");
             } catch (Throwable t) {
-                Log.d(TAG, "PoToken provider " + provider[0] + " failed: " + t.getClass().getSimpleName());
+                Log.w(TAG, "PoToken provider " + provider[0] + " failed: " + t.getClass().getSimpleName() + " " + t.getMessage());
             }
         }
         return null;
@@ -106,7 +108,7 @@ final class YouTubePotClient {
                 try {
                     requestService(broker, callingPkg, bindingBytes, result, latch);
                 } catch (Throwable t) {
-                    Log.d(TAG, "PoToken broker call failed: " + t.getClass().getSimpleName());
+                    Log.w(TAG, "PoToken broker call failed: " + t.getClass().getSimpleName() + " " + t.getMessage());
                     latch.countDown();
                 }
             }
@@ -135,7 +137,7 @@ final class YouTubePotClient {
             latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             return result.get();
         } catch (Throwable t) {
-            Log.d(TAG, "PoToken bind failed for " + targetPkg + ": " + t.getClass().getSimpleName());
+            Log.w(TAG, "PoToken bind failed for " + targetPkg + ": " + t.getClass().getSimpleName() + " " + t.getMessage());
             return null;
         } finally {
             if (bound) {
@@ -170,10 +172,11 @@ final class YouTubePotClient {
                         try {
                             requestPoToken(serviceBinder, bindingBytes, result, latch);
                         } catch (Throwable t) {
-                            Log.d(TAG, "PoToken service call failed: " + t.getClass().getSimpleName());
+                            Log.w(TAG, "PoToken service call failed: " + t.getClass().getSimpleName() + " " + t.getMessage());
                             latch.countDown();
                         }
                     } else {
+                        Log.w(TAG, "PoToken broker returned status=" + statusCode + " binder=" + (serviceBinder != null));
                         latch.countDown();
                     }
                     return true;

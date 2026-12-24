@@ -43,9 +43,19 @@ import java.util.regex.Pattern;
 public final class YouTubePlayer {
     private static final String TAG = "MightyYT";
     private static final String PLAYER_ENDPOINT = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+    private static final String VISITOR_ENDPOINT = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false";
     private static final String SYNTHETIC_PREFIX = "https://morphe-yt.invalid/";
     private static final long STREAM_TTL_MS = 2L * 60 * 60 * 1000L;
+    private static final long VISITOR_TTL_MS = 30L * 60_000L;
+    private static final long VR_BOT_COOLDOWN_MS = 10L * 60_000L;
     private static final long BYPASS_TTL_MS = 5_000L;
+
+    private static final String CLIENT_ID_ANDROID_VR = "28";
+    private static final String CLIENT_VER_ANDROID_VR = "1.60.19";
+    private static final String CLIENT_ID_ANDROID = "3";
+    private static final String CLIENT_VER_ANDROID = "20.10.38";
+    private static final String CLIENT_ID_IOS = "5";
+    private static final String CLIENT_VER_IOS = "20.10.4";
 
     private static final String UA_ANDROID_VR =
             "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
@@ -73,6 +83,9 @@ public final class YouTubePlayer {
     private static volatile Method sResolverDeliverMethod;
     private static volatile Field sControllerWindowField;
     private static volatile Field sControllerPositionField;
+    private static volatile String sCachedVisitorData;
+    private static volatile long sCachedVisitorExpiresAtMs;
+    private static volatile long sVrBotBlockedUntilMs;
 
     static final class ParsedLink {
         final String videoId;
@@ -91,14 +104,20 @@ public final class YouTubePlayer {
         final int height;
         final String userAgent;
         final long expiresAtMs;
+        final long audioContentLength;
 
         ResolvedStream(String videoUrl, String audioUrl, boolean isHls, int height, String userAgent, long expiresAtMs) {
+            this(videoUrl, audioUrl, isHls, height, userAgent, expiresAtMs, 0L);
+        }
+
+        ResolvedStream(String videoUrl, String audioUrl, boolean isHls, int height, String userAgent, long expiresAtMs, long audioContentLength) {
             this.videoUrl = videoUrl;
             this.audioUrl = audioUrl;
             this.isHls = isHls;
             this.height = height;
             this.userAgent = userAgent;
             this.expiresAtMs = expiresAtMs;
+            this.audioContentLength = audioContentLength;
         }
     }
 
@@ -164,6 +183,7 @@ public final class YouTubePlayer {
             if (parsed == null) return false;
 
             Context ctx = resolveContext(resolver);
+            Log.i(TAG, "resolveInViewer id=" + parsed.videoId + " startMs=" + parsed.startMs);
             LOADER.execute(() -> {
                 if (isCancelled(resolver)) return;
                 Context useCtx = ctx != null ? ctx : ModernUi.getContext();
@@ -172,6 +192,7 @@ public final class YouTubePlayer {
                 MAIN.post(() -> {
                     if (isCancelled(resolver)) return;
                     if (stream != null) {
+                        Log.i(TAG, "delivering id=" + parsed.videoId + " h=" + stream.height + " hls=" + stream.isHls + " audio=" + (stream.audioUrl != null));
                         String key = SYNTHETIC_PREFIX + parsed.videoId + "/" + SEQ.getAndIncrement() + ".mp4";
                         PLAYBACK_ENTRIES.put(key, new PlaybackEntry(stream, parsed.startMs));
                         deliverToViewer(resolver, key);
@@ -214,6 +235,7 @@ public final class YouTubePlayer {
                 Class<?> hlsFactoryCls = Class.forName("com.google.android.exoplayer2.source.hls.HlsMediaSource$Factory");
                 Class<?> dsFactoryIface = Class.forName("com.google.android.exoplayer2.upstream.DataSource$Factory");
                 Object hlsFactory = hlsFactoryCls.getConstructor(dsFactoryIface).newInstance(dsFactory);
+                Log.i(TAG, "buildMediaSource HlsMediaSource startMs=" + entry.startMs);
                 return hlsFactoryCls.getMethod("e", mediaItemCls).invoke(hlsFactory, mediaItem);
             }
 
@@ -231,8 +253,10 @@ public final class YouTubePlayer {
                 Array.set(sources, 1, audioSource);
                 Class<?> mergingCls = Class.forName("com.google.android.exoplayer2.source.MergingMediaSource");
                 Constructor<?> ctor = mergingCls.getConstructor(boolean.class, boolean.class, sources.getClass());
+                Log.i(TAG, "buildMediaSource MergingMediaSource startMs=" + entry.startMs);
                 return ctor.newInstance(Boolean.TRUE, Boolean.FALSE, sources);
             }
+            Log.i(TAG, "buildMediaSource ProgressiveMediaSource startMs=" + entry.startMs);
             return videoSource;
         } catch (Throwable t) {
             Log.w(TAG, "buildMediaSource failed", t);
@@ -374,74 +398,155 @@ public final class YouTubePlayer {
 
     static ResolvedStream extractStream(Context context, String videoId, int maxHeight) {
         String visitorData = null;
+        ResolvedStream bestPartial = null;
+        long now = System.currentTimeMillis();
 
-        // 1. Primary: ANDROID_VR (direct unencrypted adaptive streams, no JS cipher needed)
-        try {
-            JSONObject vrResp = postPlayer(videoId, clientAndroidVr(), UA_ANDROID_VR, null, null);
-            if (vrResp != null) {
-                JSONObject rc = vrResp.optJSONObject("responseContext");
-                if (rc != null) {
-                    String vd = rc.optString("visitorData", "");
-                    if (!vd.isEmpty()) visitorData = vd;
+        // 1. Primary: ANDROID_VR without PoT (skip temporarily if bot-gated on this IP)
+        if (now >= sVrBotBlockedUntilMs) {
+            try {
+                JSONObject vrResp = postPlayer(videoId, clientAndroidVr(), UA_ANDROID_VR,
+                        CLIENT_ID_ANDROID_VR, CLIENT_VER_ANDROID_VR, null, null);
+                if (vrResp != null) {
+                    JSONObject rc = vrResp.optJSONObject("responseContext");
+                    if (rc != null) {
+                        String vd = rc.optString("visitorData", "");
+                        if (!vd.isEmpty()) {
+                            visitorData = vd;
+                            cacheVisitorData(vd);
+                        }
+                    }
+                    JSONObject ps = vrResp.optJSONObject("playabilityStatus");
+                    String status = ps != null ? ps.optString("status", "") : "";
+                    if ("LOGIN_REQUIRED".equals(status)) {
+                        sVrBotBlockedUntilMs = now + VR_BOT_COOLDOWN_MS;
+                        Log.i(TAG, "ANDROID_VR bot-gated (LOGIN_REQUIRED) for " + videoId + "; cooling down");
+                    } else {
+                        ResolvedStream stream = selectBestStream(vrResp, maxHeight, UA_ANDROID_VR);
+                        if (stream != null && streamStartOk(stream)) {
+                            Log.i(TAG, "selected ANDROID_VR stream id=" + videoId + " h=" + stream.height);
+                            return stream;
+                        }
+                        Log.i(TAG, "ANDROID_VR unusable id=" + videoId + " status=" + status + " stream=" + (stream != null));
+                    }
                 }
-                ResolvedStream stream = selectBestStream(vrResp, maxHeight, UA_ANDROID_VR);
-                if (stream != null && headOk(stream.videoUrl, stream.userAgent)) {
+            } catch (Throwable t) {
+                Log.i(TAG, "ANDROID_VR failed: " + t.getClass().getSimpleName());
+            }
+        } else {
+            Log.i(TAG, "ANDROID_VR skipped (cooldown active) id=" + videoId);
+        }
+
+        // 2. ANDROID 20.10.38 + Morphe PotHelper / MicroG PoTokens (with visitorData GVS token & videoId token)
+        String gvsPot = null;
+        String videoPot = null;
+        boolean androidTried = false;
+        if (context != null) {
+            visitorData = getOrFetchVisitorData(visitorData);
+            gvsPot = visitorData != null ? YouTubePotClient.mintToken(context, visitorData) : null;
+            videoPot = YouTubePotClient.mintToken(context, videoId);
+            if (gvsPot != null || videoPot != null) {
+                androidTried = true;
+                try {
+                    JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
+                            CLIENT_ID_ANDROID, CLIENT_VER_ANDROID,
+                            videoPot != null ? videoPot : gvsPot, visitorData);
+                    ResolvedStream base = selectBestStream(andResp, maxHeight, UA_ANDROID);
+                    if (base != null) {
+                        if (gvsPot != null) {
+                            ResolvedStream candGvs = withPot(base, gvsPot);
+                            if (streamStartOk(candGvs)) {
+                                if (streamMidAudioOk(candGvs)) {
+                                    Log.i(TAG, "selected ANDROID+gvsPot stream id=" + videoId + " h=" + candGvs.height);
+                                    return candGvs;
+                                }
+                                if (bestPartial == null) bestPartial = candGvs;
+                            }
+                        }
+                        if (videoPot != null && !videoPot.equals(gvsPot)) {
+                            ResolvedStream candVid = withPot(base, videoPot);
+                            if (streamStartOk(candVid)) {
+                                if (streamMidAudioOk(candVid)) {
+                                    Log.i(TAG, "selected ANDROID+videoPot stream id=" + videoId + " h=" + candVid.height);
+                                    return candVid;
+                                }
+                                if (bestPartial == null) bestPartial = candVid;
+                            }
+                        }
+                    } else {
+                        Log.i(TAG, "ANDROID+PoT returned no stream id=" + videoId);
+                    }
+                } catch (Throwable t) {
+                    Log.i(TAG, "ANDROID+PoT failed: " + t.getClass().getSimpleName());
+                }
+
+                // 3. ANDROID_VR + PotHelper retry
+                try {
+                    JSONObject vrPot = postPlayer(videoId, clientAndroidVr(), UA_ANDROID_VR,
+                            CLIENT_ID_ANDROID_VR, CLIENT_VER_ANDROID_VR,
+                            videoPot != null ? videoPot : gvsPot, visitorData);
+                    ResolvedStream base = selectBestStream(vrPot, maxHeight, UA_ANDROID_VR);
+                    if (base != null) {
+                        ResolvedStream stream = withPot(base, gvsPot != null ? gvsPot : videoPot);
+                        if (streamStartOk(stream)) {
+                            if (streamMidAudioOk(stream)) {
+                                Log.i(TAG, "selected ANDROID_VR+PoT stream id=" + videoId + " h=" + stream.height);
+                                return stream;
+                            }
+                            if (bestPartial == null) bestPartial = stream;
+                        }
+                    } else {
+                        Log.i(TAG, "ANDROID_VR+PoT returned no stream id=" + videoId);
+                    }
+                } catch (Throwable t) {
+                    Log.i(TAG, "ANDROID_VR+PoT failed: " + t.getClass().getSimpleName());
+                }
+            } else {
+                Log.i(TAG, "no PoToken available id=" + videoId);
+            }
+        }
+
+        // 4. IOS 20.10.4 fallback (with full client headers)
+        try {
+            JSONObject iosResp = postPlayer(videoId, clientIos(), UA_IOS,
+                    CLIENT_ID_IOS, CLIENT_VER_IOS, null, visitorData);
+            ResolvedStream stream = selectBestStream(iosResp, maxHeight, UA_IOS);
+            if (stream != null && streamStartOk(stream)) {
+                if (streamMidAudioOk(stream)) {
+                    Log.i(TAG, "selected IOS stream id=" + videoId + " h=" + stream.height);
                     return stream;
                 }
+                if (bestPartial == null) bestPartial = stream;
+            } else {
+                Log.i(TAG, "IOS unusable id=" + videoId + " stream=" + (stream != null));
             }
         } catch (Throwable t) {
-            Log.d(TAG, "ANDROID_VR failed: " + t.getClass().getSimpleName());
+            Log.i(TAG, "IOS failed: " + t.getClass().getSimpleName());
         }
 
-        // 2. PoToken retry via Morphe PotHelper / MicroG if installed
-        if (context != null) {
-            String pot = YouTubePotClient.mintToken(context, videoId);
-            if ((pot == null || pot.isEmpty()) && visitorData != null) {
-                pot = YouTubePotClient.mintToken(context, visitorData);
-            }
-            if (pot != null && !pot.isEmpty()) {
-                try {
-                    JSONObject vrPot = postPlayer(videoId, clientAndroidVr(), UA_ANDROID_VR, pot, visitorData);
-                    ResolvedStream stream = vrPot == null ? null : withPot(selectBestStream(vrPot, maxHeight, UA_ANDROID_VR), pot);
-                    if (stream != null && headOk(stream.videoUrl, stream.userAgent)) {
-                        return stream;
-                    }
-                } catch (Throwable t) {
-                    Log.d(TAG, "ANDROID_VR+PoT failed: " + t.getClass().getSimpleName());
+        // 5. ANDROID 20.10.38 without PoT (only if Step 2 did not already run ANDROID)
+        if (bestPartial == null && !androidTried) {
+            try {
+                JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
+                        CLIENT_ID_ANDROID, CLIENT_VER_ANDROID, null, visitorData);
+                ResolvedStream stream = selectBestStream(andResp, maxHeight, UA_ANDROID);
+                if (stream != null && streamStartOk(stream)) {
+                    Log.i(TAG, "selected ANDROID stream id=" + videoId + " h=" + stream.height);
+                    return stream;
                 }
-                try {
-                    JSONObject andPot = postPlayer(videoId, clientAndroid(), UA_ANDROID, pot, visitorData);
-                    ResolvedStream stream = andPot == null ? null : withPot(selectBestStream(andPot, maxHeight, UA_ANDROID), pot);
-                    if (stream != null && headOk(stream.videoUrl, stream.userAgent)) {
-                        return stream;
-                    }
-                } catch (Throwable t) {
-                    Log.d(TAG, "ANDROID+PoT failed: " + t.getClass().getSimpleName());
-                }
+                Log.i(TAG, "ANDROID unusable id=" + videoId + " stream=" + (stream != null));
+            } catch (Throwable t) {
+                Log.i(TAG, "ANDROID failed: " + t.getClass().getSimpleName());
             }
         }
 
-        // 3. Fallback clients (IOS, TV_EMBED)
-        try {
-            JSONObject iosResp = postPlayer(videoId, clientIos(), UA_IOS, null, visitorData);
-            ResolvedStream stream = iosResp == null ? null : selectBestStream(iosResp, maxHeight, UA_IOS);
-            if (stream != null && headOk(stream.videoUrl, stream.userAgent)) {
-                return stream;
-            }
-        } catch (Throwable t) {
-            Log.d(TAG, "IOS failed: " + t.getClass().getSimpleName());
+        // 6. Start-verified fallback (avoids bouncing to Joey WebView Error 153)
+        if (bestPartial != null) {
+            Log.i(TAG, "returning start-verified fallback stream id=" + videoId + " h=" + bestPartial.height);
+            return bestPartial;
         }
 
-        try {
-            JSONObject tvResp = postPlayer(videoId, clientTvEmbed(), UA_TV_EMBED, null, visitorData);
-            ResolvedStream stream = tvResp == null ? null : selectBestStream(tvResp, maxHeight, UA_TV_EMBED);
-            if (stream != null && headOk(stream.videoUrl, stream.userAgent)) {
-                return stream;
-            }
-        } catch (Throwable t) {
-            Log.d(TAG, "TV_EMBED failed: " + t.getClass().getSimpleName());
-        }
-
+        // 7. Complete failure
+        Log.w(TAG, "all InnerTube clients failed for " + videoId);
         return null;
     }
 
@@ -469,7 +574,8 @@ public final class YouTubePlayer {
                         false,
                         bestVideo.optInt("height"),
                         userAgent,
-                        expiresAt
+                        expiresAt,
+                        bestAudio.optLong("contentLength", 0L)
                 );
             }
         }
@@ -610,7 +716,8 @@ public final class YouTubePlayer {
         if (stream == null || pot == null || pot.isEmpty()) return stream;
         String video = appendPot(stream.videoUrl, pot);
         String audio = stream.audioUrl == null ? null : appendPot(stream.audioUrl, pot);
-        return new ResolvedStream(video, audio, stream.isHls, stream.height, stream.userAgent, stream.expiresAtMs);
+        return new ResolvedStream(video, audio, stream.isHls, stream.height, stream.userAgent,
+                stream.expiresAtMs, stream.audioContentLength);
     }
 
     private static String appendPot(String url, String pot) {
@@ -671,10 +778,75 @@ public final class YouTubePlayer {
         return c;
     }
 
+    private static void cacheVisitorData(String vd) {
+        if (vd == null || vd.isEmpty()) return;
+        sCachedVisitorData = vd;
+        sCachedVisitorExpiresAtMs = System.currentTimeMillis() + VISITOR_TTL_MS;
+    }
+
+    private static String getOrFetchVisitorData(String existing) {
+        if (existing != null && !existing.isEmpty()) {
+            cacheVisitorData(existing);
+            return existing;
+        }
+        long now = System.currentTimeMillis();
+        String cached = sCachedVisitorData;
+        if (cached != null && !cached.isEmpty() && now < sCachedVisitorExpiresAtMs) {
+            return cached;
+        }
+        HttpURLConnection conn = null;
+        try {
+            JSONObject body = new JSONObject()
+                    .put("context", new JSONObject().put("client", clientAndroid()));
+            conn = (HttpURLConnection) new URL(VISITOR_ENDPOINT).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(6_000);
+            conn.setReadTimeout(6_000);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", UA_ANDROID);
+            conn.setRequestProperty("Origin", "https://www.youtube.com");
+            conn.setRequestProperty("X-YouTube-Client-Name", CLIENT_ID_ANDROID);
+            conn.setRequestProperty("X-YouTube-Client-Version", CLIENT_VER_ANDROID);
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(payload);
+            }
+            int code = conn.getResponseCode();
+            if (code / 100 != 2) {
+                Log.i(TAG, "visitor_id HTTP " + code);
+                return null;
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0 && out.size() < 256 * 1024) {
+                    out.write(buf, 0, n);
+                }
+            }
+            JSONObject resp = new JSONObject(out.toString("UTF-8"));
+            JSONObject rc = resp.optJSONObject("responseContext");
+            String vd = rc != null ? rc.optString("visitorData", "") : "";
+            if (!vd.isEmpty()) {
+                cacheVisitorData(vd);
+                Log.i(TAG, "fetched fresh visitorData len=" + vd.length());
+                return vd;
+            }
+        } catch (Throwable t) {
+            Log.i(TAG, "visitor_id fetch failed: " + t.getClass().getSimpleName());
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
     private static JSONObject postPlayer(
             String videoId,
             JSONObject client,
             String userAgent,
+            String clientId,
+            String clientVersion,
             String poToken,
             String visitorData
     ) throws Exception {
@@ -700,12 +872,25 @@ public final class YouTubePlayer {
             conn.setReadTimeout(8_000);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("Origin", "https://www.youtube.com");
+            if (clientId != null && !clientId.isEmpty()) {
+                conn.setRequestProperty("X-YouTube-Client-Name", clientId);
+            }
+            if (clientVersion != null && !clientVersion.isEmpty()) {
+                conn.setRequestProperty("X-YouTube-Client-Version", clientVersion);
+            }
+            if (visitorData != null && !visitorData.isEmpty()) {
+                conn.setRequestProperty("X-Goog-Visitor-Id", visitorData);
+            }
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream out = conn.getOutputStream()) {
                 out.write(payload);
             }
             int code = conn.getResponseCode();
-            if (code / 100 != 2) return null;
+            if (code / 100 != 2) {
+                Log.i(TAG, "postPlayer HTTP " + code + " client=" + client.optString("clientName", "?") + " id=" + videoId);
+                return null;
+            }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[8192];
@@ -720,23 +905,76 @@ public final class YouTubePlayer {
         }
     }
 
-    private static boolean headOk(String url, String userAgent) {
-        if (url == null || url.isEmpty()) return false;
-        HttpURLConnection conn = null;
-        try {
-            conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setRequestMethod("HEAD");
-            conn.setConnectTimeout(3_000);
-            conn.setReadTimeout(3_000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", userAgent);
-            int code = conn.getResponseCode();
-            return code == 200 || code == 206;
-        } catch (Throwable ignored) {
-            return false;
-        } finally {
-            if (conn != null) conn.disconnect();
+    private static boolean streamStartOk(ResolvedStream stream) {
+        if (stream == null) return false;
+        int code = stream.isHls
+                ? probeRange(stream.videoUrl, stream.userAgent, -1L, -1L)
+                : probeRange(stream.videoUrl, stream.userAgent, 0L, 1023L);
+        if (code == 200 || code == 206) return true;
+        Log.i(TAG, "streamStartOk failed code=" + code + " hls=" + stream.isHls);
+        return false;
+    }
+
+    private static boolean streamMidAudioOk(ResolvedStream stream) {
+        if (stream == null || stream.isHls || stream.audioUrl == null || stream.audioUrl.isEmpty()) {
+            return true;
         }
+        long len = stream.audioContentLength;
+        long mid = len > 2_000_000L ? len / 2L : (len > 256_000L ? len - 2048L : 0L);
+        if (mid <= 0L) return true;
+        int code = probeRange(stream.audioUrl, stream.userAgent, mid, mid + 1023L);
+        if (code == 200 || code == 206) return true;
+        Log.i(TAG, "streamMidAudioOk failed code=" + code + " offset=" + mid + " len=" + len);
+        return false;
+    }
+
+    private static int probeRange(String url, String userAgent, long startByte, long endByte) {
+        if (url == null || url.isEmpty()) return -1;
+        String current = url;
+        for (int hops = 0; hops < 4; hops++) {
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            try {
+                conn = (HttpURLConnection) new URL(current).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(4_000);
+                conn.setReadTimeout(4_000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", userAgent);
+                conn.setRequestProperty("Accept-Encoding", "identity");
+                if (startByte >= 0L && endByte >= startByte) {
+                    conn.setRequestProperty("Range", "bytes=" + startByte + "-" + endByte);
+                }
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.isEmpty()) return code;
+                    current = new URL(new URL(current), location).toString();
+                    continue;
+                }
+                in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                if (in != null) {
+                    byte[] drain = new byte[1024];
+                    int read = 0;
+                    while (read < 2048 && in.read(drain, 0, drain.length) > 0) {
+                        read += drain.length;
+                    }
+                }
+                return code;
+            } catch (Throwable t) {
+                Log.i(TAG, "probeRange failed: " + t.getClass().getSimpleName());
+                return -1;
+            } finally {
+                if (in != null) {
+                    try {
+                        in.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return -1;
     }
 
     // endregion
@@ -753,6 +991,7 @@ public final class YouTubePlayer {
     }
 
     private static void fallbackToJoey(Context context, String url, Activity viewer) {
+        Log.i(TAG, "fallbackToJoey url=" + url);
         try {
             if (context != null && url != null) {
                 BYPASS_ONCE.put(url, System.currentTimeMillis() + BYPASS_TTL_MS);
