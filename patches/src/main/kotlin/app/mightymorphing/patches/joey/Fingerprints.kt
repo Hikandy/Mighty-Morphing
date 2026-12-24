@@ -996,3 +996,17 @@ object DownloadServiceIdleStopFingerprint : Fingerprint(
     returnType = "V",
     parameters = emptyList(),
 )
+
+object MediaResolverLoadFingerprint : Fingerprint(
+    definingClass = "Lid/a;",
+    name = "l",
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/String;"),
+)
+
+object ExoBuildMediaSourceFingerprint : Fingerprint(
+    definingClass = "Lab/c;",
+    name = "A0",
+    returnType = "Lcom/google/android/exoplayer2/source/MediaSource;",
+    parameters = listOf("Landroid/net/Uri;", "Ljava/lang/String;"),
+)

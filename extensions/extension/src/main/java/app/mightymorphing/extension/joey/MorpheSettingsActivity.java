@@ -146,6 +146,25 @@ public final class MorpheSettingsActivity extends Activity {
             links.addView(linkPreviewLimitRow(activity));
             column.addView(links);
         }
+        if (MorpheSettings.youtubePlayerControls()) {
+            LinearLayout yt = new LinearLayout(activity);
+            yt.setOrientation(LinearLayout.VERTICAL);
+            applyCardContainer(yt, activity, density);
+            yt.setLayoutParams(cardLayoutParams(activity, density));
+            yt.addView(sectionTitle(activity, "YouTube player"));
+            View ytQuality = youtubeQualityRow(activity);
+            boolean ytEnabled = MorpheSettings.youtubeExoPlayer(activity);
+            yt.addView(toggleRow(activity, "Play YouTube in ExoPlayer",
+                    "Open YouTube links from posts and comments in Joey's native video player with timestamp auto-seek",
+                    ytEnabled,
+                    (btn, checked) -> {
+                        MorpheSettings.saveYoutubeExoPlayer(activity, checked);
+                        setRowEnabled(ytQuality, checked);
+                    }));
+            setRowEnabled(ytQuality, ytEnabled);
+            yt.addView(ytQuality);
+            column.addView(yt);
+        }
         if (MorpheSettings.undeleteControls()) {
             LinearLayout removed = new LinearLayout(activity);
             removed.setOrientation(LinearLayout.VERTICAL);
@@ -455,6 +474,30 @@ public final class MorpheSettingsActivity extends Activity {
         toggle.setPadding(toggle.getPaddingLeft(), toggle.getPaddingTop(), pad, toggle.getPaddingBottom());
         row.addView(toggle);
         row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked()));
+        return row;
+    }
+
+    private View youtubeQualityRow(Activity activity) {
+        LinearLayout row = rowShell(activity);
+        TextView value = new TextView(activity);
+        value.setTextColor(title);
+        value.setTextSize(15);
+        value.setGravity(Gravity.CENTER_VERTICAL);
+        value.setText(MorpheSettings.youtubeQualityLabel(MorpheSettings.youtubeMaxHeight(activity)));
+        int pad = Math.round(16 * activity.getResources().getDisplayMetrics().density);
+        value.setPadding(0, 0, pad, 0);
+        row.addView(labels("Preferred quality", "Maximum video resolution for YouTube playback"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(value);
+        row.addView(chevron(activity));
+        row.setOnClickListener(v -> {
+            String[] labels = {"360p", "480p", "720p", "1080p", "1440p", "Max"};
+            int[] values = {360, 480, 720, 1080, 1440, 4320};
+            MorpheDialog.choices(activity, "Preferred quality", labels, -1, which -> {
+                MorpheSettings.saveYoutubeMaxHeight(activity, values[which]);
+                value.setText(MorpheSettings.youtubeQualityLabel(values[which]));
+            });
+        });
         return row;
     }
 

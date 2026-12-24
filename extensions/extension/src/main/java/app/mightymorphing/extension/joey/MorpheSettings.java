@@ -35,6 +35,8 @@ public final class MorpheSettings {
     private static final String KEY_AUTOPLAY = "comment_autoplay";
     private static final String KEY_DOWNLOAD_GIF = "comment_download_gif";
     private static final String KEY_YOUTUBE_INLINE = "comment_youtube_inline";
+    private static final String KEY_YT_EXO = "youtube_exoplayer";
+    private static final String KEY_YT_QUALITY = "youtube_exoplayer_quality";
     private static final String KEY_LIMIT = "comment_media_limit_mb";
     private static final String KEY_LINK_PREVIEW_LIMIT = "link_preview_limit";
     private static final String KEY_TOOLTIPS = "tooltips_disabled";
@@ -55,11 +57,13 @@ public final class MorpheSettings {
     private static boolean rateLimitControls;
     private static boolean mediaEnhancementControls;
     private static boolean linkPreviewControls;
+    private static boolean youtubePlayerControls;
 
     private static volatile Boolean sResizeEnabled;
     private static volatile Boolean sInvisibleHand;
     private static volatile Boolean sInlineComments;
     private static volatile Boolean sAutoplay;
+    private static volatile Boolean sYoutubeExoPlayer;
     private static volatile boolean sPrefsWatched;
     private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_WATCH =
             (sp, key) -> clearCache(key);
@@ -166,6 +170,14 @@ public final class MorpheSettings {
         return linkPreviewControls;
     }
 
+    public static void enableYouTubePlayer() {
+        youtubePlayerControls = true;
+    }
+
+    public static boolean youtubePlayerControls() {
+        return youtubePlayerControls;
+    }
+
     public static void attach(Activity activity) {
         if (modernUiControls && ModernUi.isModernUiEnabled(activity)) {
             try {
@@ -188,7 +200,8 @@ public final class MorpheSettings {
         }
 
         if (!mediaControls && !backupControls && !showHideControls && !modernUiControls
-                && !undeleteControls && !rateLimitControls && !linkPreviewControls) return;
+                && !undeleteControls && !rateLimitControls && !linkPreviewControls
+                && !youtubePlayerControls) return;
         try {
             int id = activity.getResources().getIdentifier(
                     "setting_item_comments_clickable", "id", activity.getPackageName());
@@ -317,6 +330,45 @@ public final class MorpheSettings {
         Context app = ModernUi.getContext();
         if (app != null) return youtubeInline(app);
         return false;
+    }
+
+    /** Play YouTube links from posts and comments in Joey's native ExoPlayer viewer. Default is true. */
+    public static boolean youtubeExoPlayer(Context context) {
+        Boolean cached = sYoutubeExoPlayer;
+        if (cached != null) return cached;
+        if (context == null) return true;
+        boolean value = watchedPrefs(context).getBoolean(KEY_YT_EXO, true);
+        sYoutubeExoPlayer = value;
+        return value;
+    }
+
+    public static boolean youtubeExoPlayer() {
+        Context app = ModernUi.getContext();
+        return app == null || youtubeExoPlayer(app);
+    }
+
+    public static void saveYoutubeExoPlayer(Context context, boolean value) {
+        sYoutubeExoPlayer = value;
+        prefs(context).edit().putBoolean(KEY_YT_EXO, value).apply();
+    }
+
+    /** Preferred maximum video height for YouTube ExoPlayer playback. Default is 720p. */
+    public static int youtubeMaxHeight(Context context) {
+        int val = prefs(context).getInt(KEY_YT_QUALITY, 720);
+        return val > 0 ? val : 720;
+    }
+
+    public static void saveYoutubeMaxHeight(Context context, int height) {
+        prefs(context).edit().putInt(KEY_YT_QUALITY, height > 0 ? height : 720).apply();
+    }
+
+    static String youtubeQualityLabel(int height) {
+        if (height >= 2160) return "Max";
+        if (height <= 360) return "360p";
+        if (height <= 480) return "480p";
+        if (height <= 720) return "720p";
+        if (height <= 1080) return "1080p";
+        return "1440p";
     }
 
     /** Megabytes, or -1 for no limit. Default is 50. */
@@ -548,12 +600,14 @@ public final class MorpheSettings {
             sInvisibleHand = null;
             sInlineComments = null;
             sAutoplay = null;
+            sYoutubeExoPlayer = null;
             return;
         }
         if (KEY_RESIZE.equals(key)) sResizeEnabled = null;
         else if (KEY_INVISIBLE.equals(key)) sInvisibleHand = null;
         else if (KEY_INLINE.equals(key)) sInlineComments = null;
         else if (KEY_AUTOPLAY.equals(key)) sAutoplay = null;
+        else if (KEY_YT_EXO.equals(key)) sYoutubeExoPlayer = null;
     }
 
     private static SharedPreferences watchedPrefs(Context context) {
