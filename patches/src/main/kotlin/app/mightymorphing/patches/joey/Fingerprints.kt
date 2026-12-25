@@ -1161,3 +1161,10 @@ object ExoResumePlaybackFingerprint : Fingerprint(
     returnType = "V",
     parameters = emptyList(),
 )
+
+object HideReadPostsFingerprint : Fingerprint(
+    definingClass = "Lx8/j;",
+    name = "D0",
+    returnType = "V",
+    parameters = listOf("Z"),
+)

@@ -50,7 +50,7 @@ private val mediaResources = resourcePatch {
 internal val mediaHooksPatch = bytecodePatch {
     compatibleWith(JOEY)
 
-    dependsOn(mediaResources, dismissWithoutTearingPatch)
+    dependsOn(mediaResources, dismissWithoutTearingPatch, hideReadLoadMoreHooksPatch)
     extendWith("extensions/extension.mpe")
 
     execute {
