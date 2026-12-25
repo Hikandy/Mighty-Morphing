@@ -1168,3 +1168,10 @@ object HideReadPostsFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("Z"),
 )
+
+object PeekActionFingerprint : Fingerprint(
+    definingClass = "Lxd/a;",
+    name = "b",
+    returnType = "V",
+    parameters = listOf("Landroid/view/View;", "I"),
+)

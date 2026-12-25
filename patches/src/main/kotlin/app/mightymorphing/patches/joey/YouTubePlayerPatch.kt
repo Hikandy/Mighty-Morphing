@@ -4,9 +4,12 @@ import app.mightymorphing.patches.shared.Constants.JOEY
 import app.mightymorphing.patches.shared.indexOfReference
 import app.mightymorphing.patches.shared.insertAt
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patcher.util.smali.ExternalLabel
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import org.w3c.dom.Element
 
 private const val EXTENSION = "Lapp/mightymorphing/extension/joey/YouTubePlayer;"
@@ -51,7 +54,7 @@ private val youtubePlayerManifestPatch = resourcePatch {
 @Suppress("unused")
 val youtubePlayerPatch = bytecodePatch(
     name = "YouTube native player",
-    description = "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with optional inline feed autoplay (400 ms settle debounce), timestamp auto-seek, configurable quality (default 720p), optional PotHelper PoToken support, and native downloads (with audio) from the viewer and post download icons. Extra settings in Joey Settings - Morphe Settings.",
+    description = "Plays YouTube links from posts and comments in Joey's native ExoPlayer viewer with optional inline feed autoplay (400 ms settle debounce), hold-to-preview (Media Peek), timestamp auto-seek, configurable quality (default 720p), optional PotHelper PoToken support, and native downloads (with audio) from the viewer and post download icons. Extra settings in Joey Settings - Morphe Settings.",
 ) {
     compatibleWith(JOEY)
     dependsOn(youtubePlayerManifestPatch)
@@ -149,6 +152,21 @@ val youtubePlayerPatch = bytecodePatch(
             return-void
             """,
             ExternalLabel("morphe_yt_dl_skip", downloadStart.instructions[0]),
+        )
+
+        val peek = PeekActionFingerprint.method
+        val unescapeIdx = peek.indexOfReference("Lye/i;->a(Ljava/lang/String;)Ljava/lang/String;")
+        val moveInsn = peek.instructions.getOrNull(unescapeIdx + 1)
+        if (moveInsn == null || moveInsn.opcode != Opcode.MOVE_RESULT_OBJECT) {
+            throw PatchException("Lxd/a;->b missing move-result-object after ye.i.a")
+        }
+        val urlReg = (moveInsn as OneRegisterInstruction).registerA
+        peek.insertAt(
+            unescapeIdx + 2,
+            """
+            invoke-static {v$urlReg, p1}, $EXTENSION->resolvePeekUrl(Ljava/lang/String;Landroid/view/View;)Ljava/lang/String;
+            move-result-object v$urlReg
+            """,
         )
 
         SettingsHookFingerprint.method.insertAt(

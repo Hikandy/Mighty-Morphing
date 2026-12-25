@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-25T20:54:00",
-  "description": "## 1.8.9\n\n### Bug Fixes\n* **Fix age-restricted YouTube links failing to open:** YouTube blocks unauthenticated InnerTube clients on 18+ age-restricted videos (e.g. `plPW5GA1HOQ`). `YouTubePlayer` now detects age-gate responses without poisoning the `ANDROID_VR` bot-check cooldown, skips redundant unauthenticated client retries, and opens fallback YouTube links externally in YouTube/browser (`ACTION_VIEW`) with a toast instead of Joey's broken `YtActivity` WebView embed.",
-  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.9/patches-1.8.9.mpp",
+  "created_at": "2026-12-26T00:58:00",
+  "description": "## 1.8.10\n\n### Features\n* **Hold-to-preview (Media Peek) for YouTube posts:** Long-pressing a YouTube post thumbnail or card image now plays the video directly inside Joey's Media Peek overlay via ExoPlayer, matching regular videos.\n* **Lifecycle & fallback guards for Peek:** If the finger is lifted mid-extraction, playback is cleanly cancelled instead of leaking an ExoPlayer. If extraction fails (e.g. age-restricted video), Peek shows the static thumbnail instead of launching an external app or finishing `HomeActivity`.",
+  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.10/patches-1.8.10.mpp",
   "signature_download_url": "",
-  "version": "1.8.9"
+  "version": "1.8.10"
 }

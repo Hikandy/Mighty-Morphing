@@ -58,6 +58,7 @@ public final class YouTubePlayer {
     private static final long BYPASS_TTL_MS = 5_000L;
     private static final long FEED_DEBOUNCE_MS = 400L;
     private static final long FEED_CACHED_DEBOUNCE_MS = 80L;
+    private static final int PEEK_SUBMISSION_TAG_ID = 0x7f0a04f8;
 
     private static final String CLIENT_ID_ANDROID_VR = "28";
     private static final String CLIENT_VER_ANDROID_VR = "1.60.19";
@@ -101,6 +102,7 @@ public final class YouTubePlayer {
     private static final LruCache<String, PlaybackEntry> PLAYBACK_ENTRIES = new LruCache<>(32);
     private static final LruCache<String, Long> FAILED_CACHE = new LruCache<>(64);
     private static final LruCache<String, Long> AGE_RESTRICTED_CACHE = new LruCache<>(64);
+    private static final LruCache<String, String> PEEK_FALLBACK_THUMB = new LruCache<>(32);
     private static final ConcurrentHashMap<String, InFlight> IN_FLIGHT = new ConcurrentHashMap<>();
     private static final Map<String, Long> BYPASS_ONCE = new ConcurrentHashMap<>();
     private static final WeakHashMap<Object, FeedPending> FEED_PENDING = new WeakHashMap<>();
@@ -110,6 +112,9 @@ public final class YouTubePlayer {
     private static volatile Field sResolverIsVideoField;
     private static volatile Field sViewerUrlField;
     private static volatile Method sResolverDeliverMethod;
+    private static volatile Method sResolverLoadImageMethod;
+    private static volatile Field sViewerIsPeekField;
+    private static volatile Method sSubmissionUrlMethod;
     private static volatile Field sControllerWindowField;
     private static volatile Field sControllerPositionField;
     private static volatile Field sFeedUrlField;
@@ -427,6 +432,65 @@ public final class YouTubePlayer {
     }
 
     /**
+     * Hooked in Lxd/a;.b(View, int) right after ye.i.a(String) unescapes peek_url_id.
+     * Rewrites YouTube post peeks from Reddit's static preview JPEG to the canonical YouTube URL
+     * while caching the static preview JPEG as a fallback thumbnail for unextractable/age-gated videos.
+     */
+    public static String resolvePeekUrl(String currentPeekUrl, View view) {
+        try {
+            Context ctx = view != null ? view.getContext() : ModernUi.getContext();
+            if (ctx != null && !MorpheSettings.youtubeExoPlayer(ctx)) return currentPeekUrl;
+            Object submission = view != null ? view.getTag(PEEK_SUBMISSION_TAG_ID) : null;
+            String submissionUrl = extractSubmissionUrl(submission);
+            return resolvePeekUrlForSubmission(currentPeekUrl, submissionUrl);
+        } catch (Throwable t) {
+            Log.w(TAG, "resolvePeekUrl failed: " + t.getClass().getSimpleName());
+            return currentPeekUrl;
+        }
+    }
+
+    static String resolvePeekUrlForSubmission(String currentPeekUrl, String submissionUrl) {
+        ParsedLink parsed = parseUrl(submissionUrl);
+        if (parsed == null) {
+            parsed = parseUrl(currentPeekUrl);
+        }
+        if (parsed == null) {
+            return currentPeekUrl;
+        }
+        if (currentPeekUrl != null && !currentPeekUrl.isEmpty() && parseUrl(currentPeekUrl) == null) {
+            PEEK_FALLBACK_THUMB.put(parsed.videoId, currentPeekUrl);
+        }
+        return canonicalUrl(parsed);
+    }
+
+    private static String extractSubmissionUrl(Object submission) {
+        if (submission == null) return null;
+        try {
+            Method m = sSubmissionUrlMethod;
+            if (m == null) {
+                Class<?> router = Class.forName("oa.f");
+                Class<?> subCls = Class.forName("net.dean.jraw.models.Submission");
+                m = router.getMethod("j", subCls);
+                sSubmissionUrlMethod = m;
+            }
+            Object res = m.invoke(null, submission);
+            if (res instanceof String && !((String) res).isEmpty()) {
+                return (String) res;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method g0 = submission.getClass().getMethod("g0");
+            Object res = g0.invoke(submission);
+            if (res instanceof String) {
+                return (String) res;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
      * Hooked in id.a.l(String, String, String, String) before Joey's URL switch.
      * Resolves YouTube streams asynchronously and hands a synthetic key to PhotoViewer.
      */
@@ -446,12 +510,14 @@ public final class YouTubePlayer {
                 int maxH = useCtx != null ? MorpheSettings.youtubeMaxHeight(useCtx) : 720;
                 ResolvedStream stream = getOrExtract(useCtx, parsed.videoId, maxH);
                 MAIN.post(() -> {
-                    if (isCancelled(resolver)) return;
+                    if (isCancelled(resolver) || isViewerDetached(resolver)) return;
                     if (stream != null) {
                         Log.i(TAG, "delivering id=" + parsed.videoId + " h=" + stream.height + " hls=" + stream.isHls + " audio=" + (stream.audioUrl != null));
                         String key = syntheticKey(parsed.videoId);
                         PLAYBACK_ENTRIES.put(key, new PlaybackEntry(stream, parsed.startMs));
                         deliverToViewer(resolver, key);
+                    } else if (isPeekViewer(resolver)) {
+                        deliverPeekFallback(resolver, useCtx, parsed.videoId);
                     } else {
                         Activity activity = resolveActivity(resolver);
                         fallbackToJoey(activity != null ? activity : useCtx, url, activity);
@@ -1862,9 +1928,75 @@ public final class YouTubePlayer {
         } catch (Throwable t) {
             Log.w(TAG, "fallbackToJoey failed: " + t.getClass().getSimpleName());
         } finally {
-            if (viewer != null && !viewer.isFinishing()) {
+            if (viewer != null && !viewer.isFinishing()
+                    && "o.o.joey.Activities.PhotoViewer".equals(viewer.getClass().getName())) {
                 viewer.finish();
             }
+        }
+    }
+
+    static boolean isPeekViewer(Object resolver) {
+        Object cb = resolverCallback(resolver);
+        if (cb == null || !"ja.v".equals(cb.getClass().getName())) return false;
+        try {
+            Field f = sViewerIsPeekField;
+            if (f == null) {
+                f = cb.getClass().getDeclaredField("X");
+                f.setAccessible(true);
+                sViewerIsPeekField = f;
+            }
+            return f.getBoolean(cb);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static boolean isViewerDetached(Object resolver) {
+        Object cb = resolverCallback(resolver);
+        if (cb == null || !"ja.v".equals(cb.getClass().getName())) return false;
+        try {
+            Class<?> cls = cb.getClass();
+            Object added = cls.getMethod("isAdded").invoke(cb);
+            if (!Boolean.TRUE.equals(added)) return true;
+            Object removing = cls.getMethod("isRemoving").invoke(cb);
+            if (Boolean.TRUE.equals(removing)) return true;
+            Object detached = cls.getMethod("isDetached").invoke(cb);
+            if (Boolean.TRUE.equals(detached)) return true;
+            Object view = cls.getMethod("getView").invoke(cb);
+            if (view == null) return true;
+            Object act = cls.getMethod("getActivity").invoke(cb);
+            return !(act instanceof Activity) || ((Activity) act).isFinishing();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void deliverPeekFallback(Object resolver, Context context, String videoId) {
+        try {
+            if (isRecentlyAgeRestricted(videoId) && context != null) {
+                Toast.makeText(
+                        context,
+                        "Age-restricted video \u2014 tap to open in YouTube",
+                        Toast.LENGTH_SHORT
+                ).show();
+            }
+        } catch (Throwable ignored) {
+        }
+        String thumb = videoId != null ? PEEK_FALLBACK_THUMB.get(videoId) : null;
+        if (thumb == null || thumb.isEmpty()) {
+            thumb = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+        }
+        try {
+            Method m = sResolverLoadImageMethod;
+            if (m == null) {
+                m = resolver.getClass().getDeclaredMethod("n", String.class);
+                m.setAccessible(true);
+                sResolverLoadImageMethod = m;
+            }
+            Log.i(TAG, "peek fallback thumb id=" + videoId);
+            m.invoke(resolver, thumb);
+        } catch (Throwable t) {
+            Log.w(TAG, "deliverPeekFallback failed: " + t.getClass().getSimpleName());
         }
     }
 
