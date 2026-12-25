@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-25T08:50:30",
-  "description": "## 1.8.8\n\n### Bug Fixes\n* **Fix blank feed after \"Temporary hide read\" / \"Hide read\":** When hiding read posts clears all (or nearly all, ≤ 3) loaded posts in a subreddit, multireddit, OC, or search feed, Joey's adapter drops the bottom loading footer and gets stuck blank. `HideReadPagination` now resets the adapter cleanly, automatically loads the next page (showing the refresh spinner once loading starts), or displays Joey's empty-state view if no more pages exist.",
-  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.8/patches-1.8.8.mpp",
+  "created_at": "2026-12-25T20:54:00",
+  "description": "## 1.8.9\n\n### Bug Fixes\n* **Fix age-restricted YouTube links failing to open:** YouTube blocks unauthenticated InnerTube clients on 18+ age-restricted videos (e.g. `plPW5GA1HOQ`). `YouTubePlayer` now detects age-gate responses without poisoning the `ANDROID_VR` bot-check cooldown, skips redundant unauthenticated client retries, and opens fallback YouTube links externally in YouTube/browser (`ACTION_VIEW`) with a toast instead of Joey's broken `YtActivity` WebView embed.",
+  "download_url": "https://github.com/Hikandy/Mighty-Morphing/releases/download/v1.8.9/patches-1.8.9.mpp",
   "signature_download_url": "",
-  "version": "1.8.8"
+  "version": "1.8.9"
 }

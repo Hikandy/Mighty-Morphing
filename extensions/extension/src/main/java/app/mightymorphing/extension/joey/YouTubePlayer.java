@@ -10,6 +10,7 @@ import android.util.Base64;
 import android.util.Log;
 import android.util.LruCache;
 import android.view.View;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -99,6 +100,7 @@ public final class YouTubePlayer {
     private static final LruCache<String, ResolvedStream> STREAM_CACHE = new LruCache<>(32);
     private static final LruCache<String, PlaybackEntry> PLAYBACK_ENTRIES = new LruCache<>(32);
     private static final LruCache<String, Long> FAILED_CACHE = new LruCache<>(64);
+    private static final LruCache<String, Long> AGE_RESTRICTED_CACHE = new LruCache<>(64);
     private static final ConcurrentHashMap<String, InFlight> IN_FLIGHT = new ConcurrentHashMap<>();
     private static final Map<String, Long> BYPASS_ONCE = new ConcurrentHashMap<>();
     private static final WeakHashMap<Object, FeedPending> FEED_PENDING = new WeakHashMap<>();
@@ -924,6 +926,48 @@ public final class YouTubePlayer {
         String cacheKey = videoId + "@" + maxHeight;
         STREAM_CACHE.remove(cacheKey);
         FAILED_CACHE.remove(cacheKey);
+        AGE_RESTRICTED_CACHE.remove(videoId);
+    }
+
+    static boolean isAgeRestrictedPlayability(JSONObject playability) {
+        if (playability == null) return false;
+        String status = playability.optString("status", "");
+        if (!"LOGIN_REQUIRED".equals(status) && !"CONTENT_CHECK_REQUIRED".equals(status)) {
+            return false;
+        }
+        String reason = playability.optString("reason", "").toLowerCase(Locale.US);
+        if (reason.contains("confirm your age")
+                || reason.contains("age-restricted")
+                || reason.contains("age restricted")
+                || reason.contains("inappropriate for some users")
+                || reason.contains("content warning")) {
+            return true;
+        }
+        String raw = playability.toString().toLowerCase(Locale.US);
+        return raw.contains("confirm your age")
+                || raw.contains("age-restricted")
+                || raw.contains("age restricted")
+                || raw.contains("inappropriate for some users")
+                || raw.contains("content warning");
+    }
+
+    static boolean isBotGatePlayability(JSONObject playability) {
+        if (playability == null) return false;
+        String status = playability.optString("status", "");
+        if (!"LOGIN_REQUIRED".equals(status)) return false;
+        String reason = playability.optString("reason", "").toLowerCase(Locale.US);
+        return reason.contains("not a bot");
+    }
+
+    private static void markAgeRestricted(String videoId) {
+        if (videoId == null || videoId.isEmpty()) return;
+        AGE_RESTRICTED_CACHE.put(videoId, System.currentTimeMillis() + FAIL_TTL_MS);
+    }
+
+    static boolean isRecentlyAgeRestricted(String videoId) {
+        if (videoId == null || videoId.isEmpty()) return false;
+        Long until = AGE_RESTRICTED_CACHE.get(videoId);
+        return until != null && until > System.currentTimeMillis();
     }
 
     static ResolvedStream extractNonHlsFallback(Context context, String videoId, int maxHeight) {
@@ -934,6 +978,11 @@ public final class YouTubePlayer {
                 JSONObject vrResp = postPlayer(videoId, clientAndroidVr(), UA_ANDROID_VR,
                         CLIENT_ID_ANDROID_VR, CLIENT_VER_ANDROID_VR, null, null);
                 if (vrResp != null) {
+                    if (isAgeRestrictedPlayability(vrResp.optJSONObject("playabilityStatus"))) {
+                        markAgeRestricted(videoId);
+                        Log.i(TAG, "nonHls age-restricted video id=" + videoId + "; skipping unauthenticated clients");
+                        return null;
+                    }
                     JSONObject rc = vrResp.optJSONObject("responseContext");
                     if (rc != null) {
                         String vd = rc.optString("visitorData", "");
@@ -960,6 +1009,11 @@ public final class YouTubePlayer {
                     JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
                             CLIENT_ID_ANDROID, CLIENT_VER_ANDROID,
                             videoPot != null ? videoPot : gvsPot, visitorData);
+                    if (andResp != null && isAgeRestrictedPlayability(andResp.optJSONObject("playabilityStatus"))) {
+                        markAgeRestricted(videoId);
+                        Log.i(TAG, "nonHls age-restricted video id=" + videoId);
+                        return null;
+                    }
                     ResolvedStream base = selectBestStream(andResp, maxHeight, UA_ANDROID, false);
                     if (base != null && !base.isHls) {
                         ResolvedStream cand = withPot(base, gvsPot != null ? gvsPot : videoPot);
@@ -973,6 +1027,11 @@ public final class YouTubePlayer {
         try {
             JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
                     CLIENT_ID_ANDROID, CLIENT_VER_ANDROID, null, visitorData);
+            if (andResp != null && isAgeRestrictedPlayability(andResp.optJSONObject("playabilityStatus"))) {
+                markAgeRestricted(videoId);
+                Log.i(TAG, "nonHls age-restricted video id=" + videoId);
+                return null;
+            }
             ResolvedStream stream = selectBestStream(andResp, maxHeight, UA_ANDROID, false);
             if (stream != null && !stream.isHls && streamStartOk(stream)) {
                 return stream;
@@ -983,6 +1042,11 @@ public final class YouTubePlayer {
         try {
             JSONObject iosResp = postPlayer(videoId, clientIos(), UA_IOS,
                     CLIENT_ID_IOS, CLIENT_VER_IOS, null, visitorData);
+            if (iosResp != null && isAgeRestrictedPlayability(iosResp.optJSONObject("playabilityStatus"))) {
+                markAgeRestricted(videoId);
+                Log.i(TAG, "nonHls age-restricted video id=" + videoId);
+                return null;
+            }
             ResolvedStream stream = selectBestStream(iosResp, maxHeight, UA_IOS, false);
             if (stream != null && !stream.isHls && streamStartOk(stream)) {
                 return stream;
@@ -1014,7 +1078,11 @@ public final class YouTubePlayer {
                     }
                     JSONObject ps = vrResp.optJSONObject("playabilityStatus");
                     String status = ps != null ? ps.optString("status", "") : "";
-                    if ("LOGIN_REQUIRED".equals(status)) {
+                    if (isAgeRestrictedPlayability(ps)) {
+                        markAgeRestricted(videoId);
+                        Log.i(TAG, "age-restricted video id=" + videoId + "; skipping unauthenticated clients");
+                        return null;
+                    } else if (isBotGatePlayability(ps)) {
                         sVrBotBlockedUntilMs = now + VR_BOT_COOLDOWN_MS;
                         Log.i(TAG, "ANDROID_VR bot-gated (LOGIN_REQUIRED) for " + videoId + "; cooling down");
                     } else {
@@ -1047,6 +1115,11 @@ public final class YouTubePlayer {
                     JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
                             CLIENT_ID_ANDROID, CLIENT_VER_ANDROID,
                             videoPot != null ? videoPot : gvsPot, visitorData);
+                    if (andResp != null && isAgeRestrictedPlayability(andResp.optJSONObject("playabilityStatus"))) {
+                        markAgeRestricted(videoId);
+                        Log.i(TAG, "age-restricted video id=" + videoId);
+                        return null;
+                    }
                     ResolvedStream base = selectBestStream(andResp, maxHeight, UA_ANDROID);
                     if (base != null) {
                         if (gvsPot != null) {
@@ -1081,6 +1154,11 @@ public final class YouTubePlayer {
                     JSONObject vrPot = postPlayer(videoId, clientAndroidVr(), UA_ANDROID_VR,
                             CLIENT_ID_ANDROID_VR, CLIENT_VER_ANDROID_VR,
                             videoPot != null ? videoPot : gvsPot, visitorData);
+                    if (vrPot != null && isAgeRestrictedPlayability(vrPot.optJSONObject("playabilityStatus"))) {
+                        markAgeRestricted(videoId);
+                        Log.i(TAG, "age-restricted video id=" + videoId);
+                        return null;
+                    }
                     ResolvedStream base = selectBestStream(vrPot, maxHeight, UA_ANDROID_VR);
                     if (base != null) {
                         ResolvedStream stream = withPot(base, gvsPot != null ? gvsPot : videoPot);
@@ -1106,6 +1184,11 @@ public final class YouTubePlayer {
         try {
             JSONObject iosResp = postPlayer(videoId, clientIos(), UA_IOS,
                     CLIENT_ID_IOS, CLIENT_VER_IOS, null, visitorData);
+            if (iosResp != null && isAgeRestrictedPlayability(iosResp.optJSONObject("playabilityStatus"))) {
+                markAgeRestricted(videoId);
+                Log.i(TAG, "age-restricted video id=" + videoId);
+                return null;
+            }
             ResolvedStream stream = selectBestStream(iosResp, maxHeight, UA_IOS);
             if (stream != null && streamStartOk(stream)) {
                 if (streamMidAudioOk(stream)) {
@@ -1125,6 +1208,11 @@ public final class YouTubePlayer {
             try {
                 JSONObject andResp = postPlayer(videoId, clientAndroid(), UA_ANDROID,
                         CLIENT_ID_ANDROID, CLIENT_VER_ANDROID, null, visitorData);
+                if (andResp != null && isAgeRestrictedPlayability(andResp.optJSONObject("playabilityStatus"))) {
+                    markAgeRestricted(videoId);
+                    Log.i(TAG, "age-restricted video id=" + videoId);
+                    return null;
+                }
                 ResolvedStream stream = selectBestStream(andResp, maxHeight, UA_ANDROID);
                 if (stream != null && streamStartOk(stream)) {
                     Log.i(TAG, "selected ANDROID stream id=" + videoId + " h=" + stream.height);
@@ -1732,16 +1820,44 @@ public final class YouTubePlayer {
         Log.i(TAG, "fallbackToJoey url=" + url);
         try {
             if (context != null && url != null) {
-                long until = System.currentTimeMillis() + BYPASS_TTL_MS;
-                BYPASS_ONCE.put(url, until);
-                String vid = extractVideoId(url);
-                if (vid != null) {
-                    BYPASS_ONCE.put("yt:" + vid, until);
+                ParsedLink parsed = parseUrl(url);
+                String target = parsed != null ? canonicalUrl(parsed) : url;
+                String vid = parsed != null ? parsed.videoId : extractVideoId(url);
+                boolean ageRestricted = isRecentlyAgeRestricted(vid);
+                try {
+                    Toast.makeText(
+                            context,
+                            ageRestricted
+                                    ? "Age-restricted video \u2014 opening in YouTube"
+                                    : "Opening in YouTube",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                } catch (Throwable ignored) {
                 }
-                Class<?> router = Class.forName("fb.a");
-                Method open = router.getMethod("F",
-                        Context.class, String.class, String.class, String.class, boolean.class, Boolean.class);
-                open.invoke(null, context, url, null, null, Boolean.TRUE, null);
+
+                boolean openedExternal = false;
+                try {
+                    Intent external = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
+                    if (!(context instanceof Activity)) {
+                        external.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
+                    context.startActivity(external);
+                    openedExternal = true;
+                } catch (Throwable t) {
+                    Log.i(TAG, "external YouTube open failed: " + t.getClass().getSimpleName());
+                }
+
+                if (!openedExternal) {
+                    long until = System.currentTimeMillis() + BYPASS_TTL_MS;
+                    BYPASS_ONCE.put(url, until);
+                    if (vid != null) {
+                        BYPASS_ONCE.put("yt:" + vid, until);
+                    }
+                    Class<?> router = Class.forName("fb.a");
+                    Method open = router.getMethod("F",
+                            Context.class, String.class, String.class, String.class, boolean.class, Boolean.class);
+                    open.invoke(null, context, url, null, null, Boolean.TRUE, null);
+                }
             }
         } catch (Throwable t) {
             Log.w(TAG, "fallbackToJoey failed: " + t.getClass().getSimpleName());
